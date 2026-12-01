@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { PDFDocument } from "pdf-lib";
 import { cropSignaturePng, encodeRgbaPng } from "../src/lib/waiver-png.ts";
+import { getLegalCopy } from "../src/lib/waiver-legal.ts";
 import {
   WaiverDocumentError,
   composeWaiverPdf,
+  documentBodyText,
+  documentMetadataText,
   documentText,
   findWaiverRecord,
   isMinorAtSigning,
@@ -161,25 +164,33 @@ test("adult waiver text stays on the page and the signature sits in its box", as
   assert.equal(String.fromCharCode(...bytes.slice(0, 5)), "%PDF-");
   const reloaded = await PDFDocument.load(bytes);
   assert.equal(reloaded.getPageCount(), placement.pageCount);
-  assert.ok(placement.pageCount >= 2);
+  assert.ok(placement.contentPageCount >= 2);
+  assert.equal(placement.pageCount, placement.contentPageCount + 1);
 
   const text = documentText(placement);
+  const body = documentBodyText(placement);
   const compact = (value) => value.replace(/\s+/g, "");
-  assert.ok(compact(text).includes(compact(input.fullName)));
-  assert.ok(compact(text).includes(compact(input.email)));
-  assert.ok(compact(text).includes(compact(input.address)));
-  assert.match(text, /Heart disease/);
-  assert.match(text, /High blood pressure/);
-  assert.match(text, /Release/);
-  assert.match(text, /Indemnification/);
-  assert.match(text, /attorney's\s+fees/);
-  assert.match(text, /Use of Picture/);
-  assert.match(text, /Acknowledgement/);
-  assert.match(text, /waiver\.v3/);
-  assert.match(text, /Audit hash ababab/);
-  assert.match(text, /Participant signature/);
+  assert.ok(compact(body).includes(compact(input.fullName)));
+  assert.ok(compact(body).includes(compact(input.email)));
+  assert.ok(compact(body).includes(compact(input.address)));
+  assert.match(body, /Heart disease/);
+  assert.match(body, /High blood pressure/);
+  assert.match(body, /Release/);
+  assert.match(body, /Indemnification/);
+  assert.match(body, /attorney's\s+fees/);
+  assert.match(body, /Use of Picture/);
+  assert.match(body, /Acknowledgement/);
+  assert.match(body, /Participant signature/);
+  assert.match(body, /October 16, 2026/);
   assert.equal(text.includes("Parent or guardian signature"), false);
   assert.equal(text.includes("under 18"), false);
+
+  const legal = getLegalCopy("en");
+  for (const section of [legal.release, legal.indemnification, legal.media, legal.acknowledgement]) {
+    const expected = compact(section.body.replace(/[\u2018\u2019]/g, "'"));
+    assert.ok(compact(body).includes(expected), section.title);
+    assert.equal(body.includes(section.title), true, section.title);
+  }
 
   for (const run of placement.texts) {
     assert.ok(run.x >= MARGIN - 0.1, run.text);
@@ -198,6 +209,81 @@ test("adult waiver text stays on the page and the signature sits in its box", as
   );
   assert.ok(placement.signature.height > 70);
   assert.ok(placement.signature.width > 80);
+});
+
+test("technical metadata stays off waiver pages and on the last page", async () => {
+  const input = source({ signaturePng: await signaturePng() });
+  const { placement } = await composeWaiverPdf(input);
+  const lastPage = placement.pageCount - 1;
+  const body = documentBodyText(placement);
+  const metadata = documentMetadataText(placement);
+  const bodyPages = new Set(
+    placement.texts.filter((run) => run.region === "body").map((run) => run.page),
+  );
+
+  assert.equal(body.includes("Waiver ID"), false);
+  assert.equal(body.includes("Signed timestamp"), false);
+  assert.equal(body.includes("Content version"), false);
+  assert.equal(body.includes("Locale"), false);
+  assert.equal(body.includes("waiver.v3"), false);
+  assert.equal(body.includes("2026-10-16T15:04:00Z"), false);
+  assert.equal(body.includes("Audit hash"), false);
+  assert.equal(body.includes("ababab"), false);
+  assert.equal(
+    placement.texts.some((run) => run.region === "body" && run.text === "en"),
+    false,
+  );
+
+  assert.match(metadata, /Record metadata, optional to print/);
+  assert.match(metadata, /Waiver ID/);
+  assert.match(metadata, /waiver-100/);
+  assert.match(metadata, /Signed timestamp/);
+  assert.match(metadata, /2026-10-16T15:04:00Z/);
+  assert.match(metadata, /Content version/);
+  assert.match(metadata, /waiver\.v3/);
+  assert.match(metadata, /Locale/);
+  assert.match(metadata, /\ben\b/);
+  assert.match(metadata, /Audit hash/);
+  assert.match(metadata, /ababab/);
+  assert.equal(
+    placement.texts.some((run) => run.region === "metadata" && run.page !== lastPage),
+    false,
+  );
+  assert.equal(
+    placement.texts.some((run) => run.region === "body" && run.page === lastPage),
+    false,
+  );
+
+  for (let page = 0; page < placement.pageCount; page++) {
+    const footer = placement.texts.filter((run) => run.region === "footer" && run.page === page);
+    assert.equal(
+      footer.some((run) => run.text.includes("Waiver ID") && run.text.includes("waiver-100")),
+      true,
+      `missing waiver id footer on page ${page}`,
+    );
+    if (page < lastPage) {
+      assert.equal(
+        footer.some((run) => run.text === `Page ${page + 1} of ${placement.contentPageCount}`),
+        true,
+        `missing page number on page ${page}`,
+      );
+    } else {
+      assert.equal(
+        footer.some((run) => run.text === "Optional to print"),
+        true,
+      );
+    }
+  }
+
+  for (const page of bodyPages) {
+    assert.ok(page < lastPage);
+    const header = placement.texts.filter((run) => run.region === "header" && run.page === page);
+    assert.equal(header.some((run) => run.text === "Temple Underground"), true);
+  }
+  const metaHeader = placement.texts.filter(
+    (run) => run.region === "header" && run.page === lastPage,
+  );
+  assert.equal(metaHeader.some((run) => run.text === "Document metadata"), true);
 });
 
 test("a minor waiver keeps the guardian signature with its label", async () => {
