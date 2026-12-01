@@ -41,6 +41,9 @@ storage.
 **Finance log endpoints** (personal finance entries, formal `record-payment`, charge discounts,
 receipt void/refund) live in `apps/receipts` — linked from Billing and More.
 
+Reusable receipt and invoice documents live in `src/lib/billing-docs` (typed ledger
+objects in, no API calls). Preview them at `/dev/billing-docs` with fake sample data.
+
 API contract: `temple underground signup` repo → `docs/admin-api.md`.  
 Design docs in this repo: `docs/frontend-design/api-reference.md`.
 

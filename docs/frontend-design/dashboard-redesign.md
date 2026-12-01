@@ -84,6 +84,8 @@ Browser hashes address the five main destinations. Participant/payer context sta
 
 Local tests: `npm run test:dashboard`. Browser fixture flow: `npm --workspace apps/dashboard run test:browser`; use an existing Playwright installation and browser via `DASHBOARD_PLAYWRIGHT_MODULE` and `DASHBOARD_BROWSER_EXECUTABLE` if needed. Optional `DASHBOARD_SCREENSHOT_DIR` writes local screenshots. All fixtures are synthetic, all API traffic is intercepted, and any dashboard mutation fails the test. These tests do not certify a running backend/database or production release.
 
+Receipt and invoice templates for the upcoming Billing area live in `apps/dashboard/src/lib/billing-docs`. They accept typed payment/receipt/invoice/charge objects and do not call the API. Preview: `/dev/billing-docs`. See [billing-docs.md](./billing-docs.md).
+
 ### Completed validation — 2026-10-03
 
 - Node `v24.19.0`, npm `11.9.0`; `npm ci` succeeded without dependency/lockfile changes.
