@@ -184,7 +184,8 @@ Body:
   "dob_placeholder_reason?":"Family did not know the date",
   "placeholder_reason":"Walk-in, paperwork later",
   "account_id?":"uuid", "account_name?":"Blake household",
-  "plan_id?":"uuid", "start_date?":"2026-12-01" }
+  "plan_id?":"uuid", "start_date?":"2026-12-01",
+  "create_initial_charge?":false }
 ```
 Success `201`: `{ ok:true, participant:{ id, first_name, last_name, is_placeholder,
 placeholder_reason, dob_is_placeholder }, account_id, subscription|null }`.
@@ -194,9 +195,19 @@ enrolls without creating a charge.
 
 ### `POST /api/admin/billing/subscriptions`
 Name-based enrollment for an existing person. No initial charge.
-Body `{ "participant_id", "account_id?", "plan_id", "start_date?" }`.
+Body `{ "participant_id", "account_id?", "plan_id", "start_date?", "create_initial_charge": false }`.
+The dashboard always sends `create_initial_charge: false`. Omitting the flag on a paid
+monthly plan lets the API create a charge.
 Success `201`: `{ ok:true, subscription }`.
 `409` if the participant already has an active subscription.
+
+### `POST /api/admin/billing/subscription-plan-change`  ⚠️ sibling TU-api PR
+Swap an existing subscription onto a different plan. No charge.
+Body `{ "subscription_id", "plan_id", "effective_date?" }`. `effective_date` defaults to
+today (`YYYY-MM-DD`) when omitted; the dashboard sends today.
+Success `200`: `{ ok:true, subscription? }`.
+4xx is shown on the enrollment row (`error` string when present). `404`/`501` is treated
+as **API not available yet**.
 
 ---
 

@@ -3,6 +3,7 @@ import {
   API_UNAVAILABLE_MESSAGE,
   ALREADY_ENROLLED_MESSAGE,
   PLACEHOLDERS_PATH,
+  PLAN_CHANGE_PATH,
   PLANS_PATH,
   SUBSCRIPTIONS_PATH,
   enrollmentBoardPath,
@@ -15,6 +16,7 @@ import {
   type EnrollmentRow,
   type EnrollmentSubscription,
   type PlaceholderRequest,
+  type PlanChangeRequest,
   type SubscriptionRequest,
 } from "./enrollment.ts";
 import { hasFromLoginFlag, redirectToLogin } from "./login-url.ts";
@@ -307,7 +309,9 @@ export async function createPlaceholder(
 ): Promise<EnrollmentResult<CreatedPlaceholder>> {
   return enrollmentFetch(connection, PLACEHOLDERS_PATH, {
     method: "POST",
-    json: body,
+    json: body.plan_id
+      ? { ...body, create_initial_charge: false }
+      : body,
     signal,
     incomplete: "The placeholder was created, but the response was incomplete.",
     map: parseCreatedPlaceholder,
@@ -321,7 +325,7 @@ export async function createEnrollmentSubscription(
 ): Promise<EnrollmentResult<EnrollmentSubscription>> {
   return enrollmentFetch(connection, SUBSCRIPTIONS_PATH, {
     method: "POST",
-    json: body,
+    json: { ...body, create_initial_charge: false },
     signal,
     conflict: true,
     incomplete: "The subscription was created, but the response was incomplete.",
@@ -330,6 +334,38 @@ export async function createEnrollmentSubscription(
       if (!payload) return null;
       return parseSubscription(payload.subscription ?? payload);
     },
+  });
+}
+
+function parsePlanChangeResult(
+  data: unknown,
+  body: PlanChangeRequest,
+): EnrollmentSubscription | null {
+  const payload = asRecord(data);
+  if (!payload) return null;
+  const parsed = parseSubscription(payload.subscription ?? payload);
+  if (parsed) return parsed;
+  if (payload.ok !== true) return null;
+  return {
+    id: body.subscription_id,
+    plan_id: body.plan_id,
+    plan_name: null,
+    status: null,
+    start_date: body.effective_date ?? null,
+  };
+}
+
+export async function changeEnrollmentPlan(
+  connection: Connection,
+  body: PlanChangeRequest,
+  signal?: AbortSignal,
+): Promise<EnrollmentResult<EnrollmentSubscription>> {
+  return enrollmentFetch(connection, PLAN_CHANGE_PATH, {
+    method: "POST",
+    json: body,
+    signal,
+    incomplete: "The plan was changed, but the response was incomplete.",
+    map: (data) => parsePlanChangeResult(data, body),
   });
 }
 
@@ -342,4 +378,4 @@ export function resultMessage(
   return fallback;
 }
 
-export { PLACEHOLDERS_PATH, PLANS_PATH, SUBSCRIPTIONS_PATH };
+export { PLACEHOLDERS_PATH, PLAN_CHANGE_PATH, PLANS_PATH, SUBSCRIPTIONS_PATH };

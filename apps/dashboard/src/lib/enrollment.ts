@@ -1,8 +1,9 @@
-import { formatMoney, isDate } from "./operator.ts";
+import { formatMoney, isDate, localDate } from "./operator.ts";
 
 export const ENROLLMENT_BOARD_PATH = "/api/admin/billing/enrollment-board";
 export const PLACEHOLDERS_PATH = "/api/admin/participants/placeholders";
 export const SUBSCRIPTIONS_PATH = "/api/admin/billing/subscriptions";
+export const PLAN_CHANGE_PATH = "/api/admin/billing/subscription-plan-change";
 export const PLANS_PATH = "/api/admin/billing/plans";
 
 export const API_UNAVAILABLE_MESSAGE = "API not available yet";
@@ -10,6 +11,8 @@ export const ALREADY_ENROLLED_MESSAGE =
   "This person already has an active subscription. No new enrollment was created.";
 export const NO_CHARGE_NOTE =
   "Creating a subscription does not create a charge.";
+export const NEEDS_ACCOUNT_NOTE = "Needs an account first";
+export const PLAN_SAVING_NOTE = "Saving…";
 
 export const BOARD_STATUS_FILTERS = [
   "all",
@@ -106,6 +109,7 @@ export type PlaceholderRequest = {
   account_name?: string;
   plan_id?: string;
   start_date?: string;
+  create_initial_charge?: false;
 };
 
 export type SubscriptionRequest = {
@@ -113,7 +117,25 @@ export type SubscriptionRequest = {
   plan_id: string;
   account_id?: string;
   start_date?: string;
+  create_initial_charge: false;
 };
+
+export type PlanChangeRequest = {
+  subscription_id: string;
+  plan_id: string;
+  effective_date?: string;
+};
+
+export type PlanSelectOption = {
+  id: string;
+  label: string;
+};
+
+export type PlanAssignment =
+  | { kind: "noop" }
+  | { kind: "blocked"; reason: "no_account" }
+  | { kind: "create"; body: SubscriptionRequest }
+  | { kind: "swap"; body: PlanChangeRequest; confirm: string };
 
 export type EnrollExistingFormValues = {
   participant_id: string;
@@ -234,6 +256,78 @@ export function planOptionLabel(plan: EnrollmentPlan): string {
   return `${plan.name} — ${price} · ${cadence}`;
 }
 
+export function enrollmentToday(now = new Date()): string {
+  return localDate(now);
+}
+
+export function rowHasAccount(row: EnrollmentRow): boolean {
+  return Boolean(row.account_id?.trim());
+}
+
+export function selectedPlanId(row: EnrollmentRow): string {
+  return row.subscription?.plan_id?.trim() || "";
+}
+
+export function rowPlanSelectOptions(
+  plans: EnrollmentPlan[],
+  row: EnrollmentRow,
+): PlanSelectOption[] {
+  const options = plans.map((plan) => ({
+    id: plan.id,
+    label: planOptionLabel(plan),
+  }));
+  const currentId = selectedPlanId(row);
+  if (currentId && !options.some((option) => option.id === currentId)) {
+    options.unshift({
+      id: currentId,
+      label: row.subscription?.plan_name?.trim() || "Current plan",
+    });
+  }
+  return options;
+}
+
+export function planSwapConfirmMessage(
+  row: EnrollmentRow,
+  nextPlanName: string,
+): string {
+  const current = row.subscription?.plan_name?.trim() || "the current plan";
+  const next = nextPlanName.trim() || "the selected plan";
+  return `Change ${displayName(row)} from ${current} to ${next}? This does not create a charge.`;
+}
+
+export function planAssignmentForSelection(
+  row: EnrollmentRow,
+  planId: string,
+  today: string,
+  nextPlanName = "",
+): PlanAssignment {
+  const nextPlanId = planId.trim();
+  const currentPlanId = selectedPlanId(row);
+  if (!rowHasAccount(row)) return { kind: "blocked", reason: "no_account" };
+  if (!nextPlanId || nextPlanId === currentPlanId) return { kind: "noop" };
+  if (!row.subscription) {
+    return {
+      kind: "create",
+      body: {
+        participant_id: row.participant_id,
+        plan_id: nextPlanId,
+        account_id: row.account_id?.trim(),
+        start_date: today,
+        create_initial_charge: false,
+      },
+    };
+  }
+  return {
+    kind: "swap",
+    body: {
+      subscription_id: row.subscription.id,
+      plan_id: nextPlanId,
+      effective_date: today,
+    },
+    confirm: planSwapConfirmMessage(row, nextPlanName),
+  };
+}
+
 function requiredName(value: string, label: string): string | undefined {
   return value.trim() ? undefined : `${label} is required.`;
 }
@@ -309,6 +403,7 @@ export function validatePlaceholderForm(
   if (form.plan_id.trim()) {
     body.plan_id = form.plan_id.trim();
     if (form.start_date.trim()) body.start_date = form.start_date.trim();
+    body.create_initial_charge = false;
   }
   return { ok: true, body };
 }
@@ -328,6 +423,7 @@ export function validateEnrollExistingForm(
   const body: SubscriptionRequest = {
     participant_id: form.participant_id.trim(),
     plan_id: form.plan_id.trim(),
+    create_initial_charge: false,
   };
   if (form.account_id.trim()) body.account_id = form.account_id.trim();
   if (form.start_date.trim()) body.start_date = form.start_date.trim();
