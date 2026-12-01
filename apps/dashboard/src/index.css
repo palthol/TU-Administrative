@@ -806,6 +806,28 @@ button.flag-badge {
   display: grid;
   gap: 0.75rem;
 }
+.plan-cell {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+.plan-cell select {
+  font-size: 0.9rem;
+}
+.plan-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: hsl(var(--muted-foreground));
+}
+.plan-error {
+  margin: 0;
+  color: #872727;
+  font-size: 0.825rem;
+}
+.record-table th:nth-child(4),
+.record-table td:nth-child(4) {
+  width: 34%;
+}
 .visually-hidden {
   position: absolute;
   width: 1px;

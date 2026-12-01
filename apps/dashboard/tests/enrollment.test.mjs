@@ -4,16 +4,25 @@ import {
   ALREADY_ENROLLED_MESSAGE,
   API_UNAVAILABLE_MESSAGE,
   EMPTY_PLACEHOLDER_FORM,
+  NEEDS_ACCOUNT_NOTE,
+  PLAN_CHANGE_PATH,
   enrollmentBoardPath,
   enrollmentFlags,
   enrollmentPlanLabel,
+  enrollmentToday,
   filterBoardRows,
+  planAssignmentForSelection,
+  planSwapConfirmMessage,
+  rowHasAccount,
+  rowPlanSelectOptions,
+  selectedPlanId,
   unenrolledMatches,
   uniqueAccounts,
   validateEnrollExistingForm,
   validatePlaceholderForm,
 } from "../src/lib/enrollment.ts";
 import {
+  changeEnrollmentPlan,
   createEnrollmentSubscription,
   createPlaceholder,
   fetchEnrollmentBoard,
@@ -67,12 +76,34 @@ const AVERY = {
   subscription: null,
 };
 
+const QUINN = {
+  participant_id: "44444444-4444-4444-8444-444444444444",
+  first_name: "Quinn",
+  last_name: "Morrow",
+  is_placeholder: false,
+  placeholder_reason: null,
+  dob_is_placeholder: false,
+  waiver_signed: true,
+  account_id: null,
+  account_name: null,
+  subscription: null,
+};
+
 const BASIC_GROUP = {
   id: "plan-group",
   name: "Basic Group Plan",
   plan_category: "group",
   billing_cadence: "monthly",
   price_cents: 10000,
+  is_active: true,
+};
+
+const UNLIMITED = {
+  id: "plan-unlimited",
+  name: "Unlimited",
+  plan_category: "hybrid",
+  billing_cadence: "monthly",
+  price_cents: 17500,
   is_active: true,
 };
 
@@ -160,6 +191,7 @@ test("valid placeholder form sends stand-in flags and omits empty optionals", ()
     account_name: "Blake household",
     plan_id: "plan-group",
     start_date: "2026-12-01",
+    create_initial_charge: false,
   });
   assert.equal("phone" in result.body, false);
   assert.equal("account_id" in result.body, false);
@@ -188,6 +220,7 @@ test("enroll-existing validation requires a person and a plan", () => {
     plan_id: BASIC_GROUP.id,
     account_id: AVERY.account_id,
     start_date: "2026-12-01",
+    create_initial_charge: false,
   });
 });
 
@@ -350,6 +383,7 @@ test("createEnrollmentSubscription returns 409 as a friendly conflict", async ()
     assert.deepEqual(JSON.parse(init.body), {
       participant_id: RILEY.participant_id,
       plan_id: BASIC_GROUP.id,
+      create_initial_charge: false,
     });
     return jsonResponse(409, {
       ok: false,
@@ -365,10 +399,10 @@ test("createEnrollmentSubscription returns 409 as a friendly conflict", async ()
   });
 });
 
-test("createEnrollmentSubscription success does not create a charge payload", async () => {
+test("createEnrollmentSubscription success sends create_initial_charge false", async () => {
   await withFetch(async (_url, init) => {
     const sent = JSON.parse(init.body);
-    assert.equal("create_initial_charge" in sent, false);
+    assert.equal(sent.create_initial_charge, false);
     return jsonResponse(201, {
       ok: true,
       subscription: {
@@ -384,8 +418,162 @@ test("createEnrollmentSubscription success does not create a charge payload", as
       participant_id: AVERY.participant_id,
       plan_id: BASIC_GROUP.id,
       start_date: "2026-12-01",
+      create_initial_charge: false,
     });
     assert.equal(result.kind, "ok");
     assert.equal(result.value.plan_name, "Basic Group Plan");
   });
+});
+
+test("createPlaceholder with a plan also sends create_initial_charge false", async () => {
+  const body = {
+    first_name: "Jordan",
+    last_name: "Blake",
+    placeholder_reason: "Walk-in, paperwork later",
+    account_name: "Blake household",
+    plan_id: BASIC_GROUP.id,
+    start_date: "2026-12-01",
+    create_initial_charge: false,
+  };
+  await withFetch(async (_url, init) => {
+    assert.deepEqual(JSON.parse(init.body), body);
+    return jsonResponse(201, {
+      ok: true,
+      participant: {
+        id: JORDAN.participant_id,
+        first_name: "Jordan",
+        last_name: "Blake",
+        is_placeholder: true,
+        placeholder_reason: "Walk-in, paperwork later",
+        dob_is_placeholder: false,
+      },
+      account_id: "acct-blake",
+      subscription: {
+        id: "sub-jordan",
+        plan_id: BASIC_GROUP.id,
+        plan_name: BASIC_GROUP.name,
+        status: "active",
+        start_date: "2026-12-01",
+      },
+    });
+  }, async () => {
+    const result = await createPlaceholder(connection, body);
+    assert.equal(result.kind, "ok");
+    assert.equal(result.value.subscription.plan_id, BASIC_GROUP.id);
+  });
+});
+
+test("row plan assignment creates, swaps, or blocks when there is no account", () => {
+  const today = "2026-12-01";
+  assert.equal(rowHasAccount(QUINN), false);
+  assert.equal(rowHasAccount(AVERY), true);
+  assert.equal(selectedPlanId(AVERY), "");
+  assert.equal(selectedPlanId(RILEY), BASIC_GROUP.id);
+  assert.equal(NEEDS_ACCOUNT_NOTE, "Needs an account first");
+
+  assert.deepEqual(
+    planAssignmentForSelection(QUINN, BASIC_GROUP.id, today),
+    { kind: "blocked", reason: "no_account" },
+  );
+  assert.equal(
+    planAssignmentForSelection(RILEY, BASIC_GROUP.id, today).kind,
+    "noop",
+  );
+  assert.deepEqual(planAssignmentForSelection(AVERY, BASIC_GROUP.id, today), {
+    kind: "create",
+    body: {
+      participant_id: AVERY.participant_id,
+      plan_id: BASIC_GROUP.id,
+      account_id: AVERY.account_id,
+      start_date: today,
+      create_initial_charge: false,
+    },
+  });
+
+  const swap = planAssignmentForSelection(
+    RILEY,
+    UNLIMITED.id,
+    today,
+    UNLIMITED.name,
+  );
+  assert.equal(swap.kind, "swap");
+  assert.deepEqual(swap.body, {
+    subscription_id: RILEY.subscription.id,
+    plan_id: UNLIMITED.id,
+    effective_date: today,
+  });
+  assert.equal(
+    swap.confirm,
+    planSwapConfirmMessage(RILEY, UNLIMITED.name),
+  );
+  assert.match(swap.confirm, /does not create a charge/i);
+  assert.match(swap.confirm, /Riley Chen/);
+  assert.match(swap.confirm, /Unlimited/);
+
+  const options = rowPlanSelectOptions([BASIC_GROUP, UNLIMITED], RILEY);
+  assert.deepEqual(
+    options.map((option) => option.id),
+    [BASIC_GROUP.id, UNLIMITED.id],
+  );
+  const stale = rowPlanSelectOptions([UNLIMITED], RILEY);
+  assert.equal(stale[0].id, BASIC_GROUP.id);
+  assert.equal(stale[0].label, "Basic Group Plan");
+  assert.equal(enrollmentToday(new Date("2026-12-01T12:00:00Z")), "2026-12-01");
+});
+
+test("changeEnrollmentPlan posts subscription_id and plan_id", async () => {
+  await withFetch(async (url, init) => {
+    assert.equal(String(url), `http://localhost:3001${PLAN_CHANGE_PATH}`);
+    assert.equal(init.method, "POST");
+    assert.deepEqual(JSON.parse(init.body), {
+      subscription_id: RILEY.subscription.id,
+      plan_id: UNLIMITED.id,
+      effective_date: "2026-12-01",
+    });
+    return jsonResponse(200, {
+      ok: true,
+      subscription: {
+        id: RILEY.subscription.id,
+        plan_id: UNLIMITED.id,
+        plan_name: UNLIMITED.name,
+        status: "active",
+        start_date: "2026-01-01",
+      },
+    });
+  }, async () => {
+    const result = await changeEnrollmentPlan(connection, {
+      subscription_id: RILEY.subscription.id,
+      plan_id: UNLIMITED.id,
+      effective_date: "2026-12-01",
+    });
+    assert.equal(result.kind, "ok");
+    assert.equal(result.value.plan_name, "Unlimited");
+  });
+});
+
+test("changeEnrollmentPlan treats 4xx as a row-level error", async () => {
+  await withFetch(
+    async () =>
+      jsonResponse(400, { ok: false, error: "invalid_plan_id" }),
+    async () => {
+      const badPlan = await changeEnrollmentPlan(connection, {
+        subscription_id: RILEY.subscription.id,
+        plan_id: "not-a-plan",
+        effective_date: "2026-12-01",
+      });
+      assert.equal(badPlan.kind, "error");
+      assert.equal(badPlan.error, "invalid_plan_id");
+    },
+  );
+  await withFetch(
+    async () => jsonResponse(404, { ok: false, error: "not_found" }),
+    async () => {
+      const missing = await changeEnrollmentPlan(connection, {
+        subscription_id: RILEY.subscription.id,
+        plan_id: UNLIMITED.id,
+      });
+      assert.equal(missing.kind, "unavailable");
+      assert.equal(API_UNAVAILABLE_MESSAGE, "API not available yet");
+    },
+  );
 });

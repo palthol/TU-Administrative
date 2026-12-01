@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ChangeEvent,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -16,13 +17,19 @@ import {
   API_UNAVAILABLE_MESSAGE,
   BOARD_STATUS_FILTERS,
   EMPTY_PLACEHOLDER_FORM,
+  NEEDS_ACCOUNT_NOTE,
   NO_CHARGE_NOTE,
+  PLAN_SAVING_NOTE,
   createdPlaceholderSummary,
   displayName,
   enrolledPersonSummary,
   enrollmentFlags,
-  enrollmentPlanLabel,
+  enrollmentToday,
+  planAssignmentForSelection,
   planOptionLabel,
+  rowHasAccount,
+  rowPlanSelectOptions,
+  selectedPlanId,
   uniqueAccounts,
   unenrolledMatches,
   validateEnrollExistingForm,
@@ -34,6 +41,7 @@ import {
   type PlaceholderFormValues,
 } from "@/lib/enrollment";
 import {
+  changeEnrollmentPlan,
   createEnrollmentSubscription,
   createPlaceholder,
   fetchEnrollmentBoard,
@@ -134,7 +142,140 @@ function RowFlags({ row }: { row: EnrollmentRow }) {
   );
 }
 
-function RowView({ row }: { row: EnrollmentRow }) {
+type RowPlanState = {
+  saving: boolean;
+  error: string;
+  pendingPlanId?: string;
+};
+
+function PlanCell({
+  row,
+  plans,
+  plansUnavailable,
+  connection,
+  controlId,
+  state,
+  onState,
+  onChanged,
+}: {
+  row: EnrollmentRow;
+  plans: EnrollmentPlan[];
+  plansUnavailable: boolean;
+  connection: Connection;
+  controlId: string;
+  state?: RowPlanState;
+  onState: (participantId: string, next: RowPlanState) => void;
+  onChanged: () => void;
+}) {
+  const currentPlanId = selectedPlanId(row);
+  const selectedValue = state?.pendingPlanId ?? currentPlanId;
+  const options = rowPlanSelectOptions(plans, row);
+  const canAssign = rowHasAccount(row);
+  const saving = Boolean(state?.saving);
+  const disabled =
+    !canAssign || plansUnavailable || saving || options.length === 0;
+  const status = row.subscription?.status?.trim();
+
+  async function onChange(event: ChangeEvent<HTMLSelectElement>) {
+    const planId = event.currentTarget.value;
+    const nextPlanName =
+      plans.find((plan) => plan.id === planId)?.name ||
+      options.find((option) => option.id === planId)?.label ||
+      "";
+    const action = planAssignmentForSelection(
+      row,
+      planId,
+      enrollmentToday(),
+      nextPlanName,
+    );
+    if (action.kind === "noop" || action.kind === "blocked") {
+      onState(row.participant_id, { saving: false, error: "" });
+      return;
+    }
+    if (action.kind === "swap" && !window.confirm(action.confirm)) {
+      onState(row.participant_id, { saving: false, error: "" });
+      return;
+    }
+    onState(row.participant_id, {
+      saving: true,
+      error: "",
+      pendingPlanId: planId,
+    });
+    const result =
+      action.kind === "create"
+        ? await createEnrollmentSubscription(connection, action.body)
+        : await changeEnrollmentPlan(connection, action.body);
+    if (result.kind === "ok") {
+      onState(row.participant_id, { saving: false, error: "" });
+      onChanged();
+      return;
+    }
+    onState(row.participant_id, {
+      saving: false,
+      error: resultMessage(result, "Unable to update this plan."),
+    });
+  }
+
+  return (
+    <div className="plan-cell">
+      <label htmlFor={controlId} className="visually-hidden">
+        Plan for {displayName(row)}
+      </label>
+      <select
+        id={controlId}
+        value={selectedValue}
+        disabled={disabled}
+        onChange={onChange}
+      >
+        {!currentPlanId ? <option value="">Not enrolled</option> : null}
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      {!canAssign ? (
+        <p className="plan-note">{NEEDS_ACCOUNT_NOTE}</p>
+      ) : null}
+      {plansUnavailable ? (
+        <p className="plan-note">Plan list is not available yet.</p>
+      ) : null}
+      {saving ? (
+        <p className="plan-note" role="status">
+          {PLAN_SAVING_NOTE}
+        </p>
+      ) : null}
+      {state?.error ? (
+        <p className="plan-error" role="alert">
+          {state.error}
+        </p>
+      ) : null}
+      {status ? (
+        <p className="plan-note">{status.replaceAll("_", " ")}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function RowView({
+  row,
+  plans,
+  plansUnavailable,
+  connection,
+  controlId,
+  state,
+  onState,
+  onChanged,
+}: {
+  row: EnrollmentRow;
+  plans: EnrollmentPlan[];
+  plansUnavailable: boolean;
+  connection: Connection;
+  controlId: string;
+  state?: RowPlanState;
+  onState: (participantId: string, next: RowPlanState) => void;
+  onChanged: () => void;
+}) {
   return (
     <>
       <strong>{displayName(row)}</strong>
@@ -142,7 +283,16 @@ function RowView({ row }: { row: EnrollmentRow }) {
       <p className="muted text-sm">
         {row.account_name || "Account not recorded"}
       </p>
-      <p>{enrollmentPlanLabel(row)}</p>
+      <PlanCell
+        row={row}
+        plans={plans}
+        plansUnavailable={plansUnavailable}
+        connection={connection}
+        controlId={controlId}
+        state={state}
+        onState={onState}
+        onChanged={onChanged}
+      />
     </>
   );
 }
@@ -166,6 +316,16 @@ export function Enrollment({ connection }: { connection: Connection }) {
   const [unenrolledRows, setUnenrolledRows] = useState<EnrollmentRow[]>([]);
   const [plans, setPlans] = useState<EnrollmentPlan[]>([]);
   const [plansUnavailable, setPlansUnavailable] = useState(false);
+  const [rowPlanState, setRowPlanState] = useState<Record<string, RowPlanState>>(
+    {},
+  );
+
+  const setPlanState = useCallback(
+    (participantId: string, next: RowPlanState) => {
+      setRowPlanState((previous) => ({ ...previous, [participantId]: next }));
+    },
+    [],
+  );
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query), 250);
@@ -328,7 +488,18 @@ export function Enrollment({ connection }: { connection: Connection }) {
                             <RowFlags row={row} />
                           </td>
                           <td>{row.account_name || "Account not recorded"}</td>
-                          <td>{enrollmentPlanLabel(row)}</td>
+                          <td>
+                            <PlanCell
+                              row={row}
+                              plans={plans}
+                              plansUnavailable={plansUnavailable}
+                              connection={connection}
+                              controlId={`plan-table-${row.participant_id}`}
+                              state={rowPlanState[row.participant_id]}
+                              onState={setPlanState}
+                              onChanged={() => setRetryCount((n) => n + 1)}
+                            />
+                          </td>
                         </tr>
                       ))}
                     </tbody>
@@ -337,7 +508,16 @@ export function Enrollment({ connection }: { connection: Connection }) {
                 <div className="record-cards">
                   {rows.map((row) => (
                     <article className="record-card" key={row.participant_id}>
-                      <RowView row={row} />
+                      <RowView
+                        row={row}
+                        plans={plans}
+                        plansUnavailable={plansUnavailable}
+                        connection={connection}
+                        controlId={`plan-card-${row.participant_id}`}
+                        state={rowPlanState[row.participant_id]}
+                        onState={setPlanState}
+                        onChanged={() => setRetryCount((n) => n + 1)}
+                      />
                     </article>
                   ))}
                 </div>

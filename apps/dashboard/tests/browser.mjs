@@ -139,7 +139,8 @@ async function verify(width) {
     if (method === "POST") {
       assert.ok(
         path.endsWith("/participants/placeholders") ||
-          path.endsWith("/billing/subscriptions"),
+          path.endsWith("/billing/subscriptions") ||
+          path.endsWith("/billing/subscription-plan-change"),
         "Dashboard writes are limited to enrollment routes",
       );
       await route.fulfill({
@@ -288,7 +289,7 @@ async function verify(width) {
     } else if (path.endsWith("/enrollment-board"))
       data = {
         ok: true,
-        counts: { total: 1, enrolled: 0, unenrolled: 1, placeholders: 1 },
+        counts: { total: 4, enrolled: 1, unenrolled: 3, placeholders: 1 },
         rows: [
           {
             participant_id: "enroll-jordan",
@@ -300,6 +301,48 @@ async function verify(width) {
             waiver_signed: false,
             account_id: "acct-blake",
             account_name: "Blake household",
+            subscription: null,
+          },
+          {
+            participant_id: "enroll-riley",
+            first_name: "Riley",
+            last_name: "Chen",
+            is_placeholder: false,
+            placeholder_reason: null,
+            dob_is_placeholder: false,
+            waiver_signed: true,
+            account_id: "acct-chen",
+            account_name: "Chen household",
+            subscription: {
+              id: "sub-riley",
+              plan_id: "plan-group",
+              plan_name: "Basic Group Plan",
+              status: "active",
+              start_date: `${day}`,
+            },
+          },
+          {
+            participant_id: "enroll-avery",
+            first_name: "Avery",
+            last_name: "Patel",
+            is_placeholder: false,
+            placeholder_reason: null,
+            dob_is_placeholder: false,
+            waiver_signed: false,
+            account_id: "acct-patel",
+            account_name: "Patel household",
+            subscription: null,
+          },
+          {
+            participant_id: "enroll-quinn",
+            first_name: "Quinn",
+            last_name: "Morrow",
+            is_placeholder: false,
+            placeholder_reason: null,
+            dob_is_placeholder: false,
+            waiver_signed: true,
+            account_id: null,
+            account_name: null,
             subscription: null,
           },
         ],
@@ -314,6 +357,14 @@ async function verify(width) {
             plan_category: "group",
             billing_cadence: "monthly",
             price_cents: 10000,
+            is_active: true,
+          },
+          {
+            id: "plan-unlimited",
+            name: "Unlimited",
+            plan_category: "hybrid",
+            billing_cadence: "monthly",
+            price_cents: 17500,
             is_active: true,
           },
         ],
