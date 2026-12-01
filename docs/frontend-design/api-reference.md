@@ -274,9 +274,11 @@ Errors: `not_found` (404), `audit_not_found` (404).
 People → Open signed PDF does not navigate to `documentPdfUrl`. That stored object is the
 archived upload and can be an incomplete layout. The dashboard instead loads the matching
 row from `GET /api/admin/reporting/views/waiver-documents` and the signature image from
-`signatureUrl`, then builds a reading copy in the browser. Download uses those same bytes.
-The archived object and `documentSha256` are not rewritten. If the signature image or the
-waiver row cannot be read, the panel shows an error and does not open a partial file.
+`signatureUrl`, then builds a reading copy in the browser. The reading copy keeps waiver
+ID, signed timestamp, content version, and locale off the waiver pages (ID is in the
+footer) and puts those fields on a final optional metadata page. Download uses those same
+bytes. The archived object and `documentSha256` are not rewritten. If the signature image
+or the waiver row cannot be read, the panel shows an error and does not open a partial file.
 
 ### `GET /api/viewer/waiver-documents`  (Cloudflare Access, no admin key)
 Same query options as `reporting/views/waiver-documents`; reads `view_waiver_documents`.
