@@ -4,6 +4,12 @@
 
 @layer base {
   :root {
+    --tu-cellar: #1a1412;
+    --tu-bone: #e8dfcc;
+    --tu-stone: #b5ab9a;
+    --tu-gold: #b08d4a;
+    --tu-hair: rgba(232, 223, 204, 0.12);
+    --tu-hair-strong: rgba(232, 223, 204, 0.22);
     --background: 0 0% 100%;
     --foreground: 222.2 84% 4.9%;
     --card: 0 0% 100%;
@@ -857,6 +863,66 @@ button.flag-badge {
   *::before,
   *::after {
     transition: none !important;
+  }
+}
+
+/* Atlas billing flow: undo global desk-button rules inside the phone chrome. */
+.billing-atlas {
+  font-family: "Source Sans 3", system-ui, sans-serif;
+  background: var(--tu-cellar);
+  color: var(--tu-bone);
+  border-radius: 0;
+}
+.billing-atlas button,
+.billing-atlas input {
+  min-height: 0;
+  font-size: inherit;
+  font-family: inherit;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+}
+.billing-atlas button {
+  white-space: inherit !important;
+  height: auto !important;
+}
+.billing-atlas input {
+  border: 0;
+  padding: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.billing-atlas button:focus-visible,
+.billing-atlas a:focus-visible {
+  outline: 1px solid var(--tu-gold);
+  outline-offset: 3px;
+}
+.billing-atlas input:focus-visible {
+  outline: none;
+}
+.billing-atlas input[type="search"]::-webkit-search-cancel-button,
+.billing-atlas input[type="search"]::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.billing-atlas .amount-key {
+  min-height: 68px;
+  font-family: "Big Shoulders Display", sans-serif;
+  font-size: 34px;
+  font-weight: 500;
+}
+.billing-atlas .atlas-action {
+  min-height: 56px;
+  font-family: "Source Sans 3", system-ui, sans-serif;
+  font-size: 1rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .billing-atlas *,
+  .billing-atlas *::before,
+  .billing-atlas *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
