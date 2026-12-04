@@ -209,6 +209,10 @@ p {
   margin: 0 auto;
   padding: 2rem;
 }
+.billing-workspace {
+  min-height: 70vh;
+  overflow-x: hidden;
+}
 .page-heading {
   display: flex;
   align-items: flex-start;
@@ -915,6 +919,41 @@ button.flag-badge {
   min-height: 56px;
   font-family: "Source Sans 3", system-ui, sans-serif;
   font-size: 1rem;
+}
+.billing-atlas .atlas-rule-x::before,
+.billing-atlas .atlas-rule-x::after,
+.billing-atlas .atlas-rule-ends::before,
+.billing-atlas .atlas-rule-ends::after {
+  content: "+";
+  position: absolute;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin-top: -6px;
+  color: var(--tu-hair-strong);
+  font-size: 9px;
+  line-height: 9px;
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+}
+.billing-atlas .atlas-rule-x::before {
+  left: 232px;
+  margin-left: -4px;
+}
+.billing-atlas .atlas-rule-x::after {
+  left: 672px;
+  margin-left: -4px;
+}
+.billing-atlas .atlas-rule-ends::before {
+  left: 0;
+  margin-left: -4px;
+}
+.billing-atlas .atlas-rule-ends::after {
+  right: 0;
+  margin-right: -4px;
+}
+.billing-atlas input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.85);
+  opacity: 0.6;
 }
 @media (prefers-reduced-motion: reduce) {
   .billing-atlas *,

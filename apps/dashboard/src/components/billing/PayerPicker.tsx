@@ -34,6 +34,9 @@ export type PayerPickerProps = {
   creatingId?: string | null;
   createError?: string | null;
   autoFocus?: boolean;
+  /** Pay path advances after 220ms. Charge path only places the gold bar. */
+  behavior?: "advance" | "select";
+  selectionLayoutId?: string;
 };
 
 function Avatar({ initials }: { initials: string }) {
@@ -78,6 +81,8 @@ export function PayerPicker({
   creatingId = null,
   createError = null,
   autoFocus = false,
+  behavior = "advance",
+  selectionLayoutId = "payer-sel",
 }: PayerPickerProps) {
   const reduced = useReducedMotion();
   const reactId = useId();
@@ -141,6 +146,10 @@ export function PayerPicker({
   function pick(person: PayerPerson) {
     if (!hasBillingAccount(person)) return;
     setPendingId(person.id);
+    if (behavior === "select") {
+      onSelect(person);
+      return;
+    }
     const wait = reduced ? 0 : SELECT_HOLD_MS;
     window.setTimeout(() => onSelect(person), wait);
   }
@@ -263,7 +272,7 @@ export function PayerPicker({
                   >
                     {selected ? (
                       <motion.span
-                        layoutId="payer-sel"
+                        layoutId={selectionLayoutId}
                         className="absolute -left-6 top-3 h-10 w-px bg-gold"
                         transition={motionOrReduced(reduced, rowSpring)}
                         aria-hidden="true"

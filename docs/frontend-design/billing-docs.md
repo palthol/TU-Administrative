@@ -1,8 +1,9 @@
 # Billing documents (dashboard)
 
-Reusable receipt and invoice documents for the upcoming Billing area in
-`apps/dashboard`. Presentational only: the module takes typed ledger objects and
-does **not** call the API. Backend routes are being built in parallel.
+Reusable receipt and invoice documents for the Billing area in
+`apps/dashboard`. The Cash App-style Billing flow (`PhoneFlow`) builds these
+typed objects after a ledger payment or numbered invoice, then offers Print,
+Share, and PDF. The module itself does not call the API.
 
 | Path | What |
 | --- | --- |

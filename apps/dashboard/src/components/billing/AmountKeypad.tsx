@@ -23,6 +23,7 @@ import {
   parseAmountCents,
   type AmountKey,
 } from "./amount-input.ts";
+import { AtlasCheckMark, AtlasDiamondMark } from "./atlas-ui.tsx";
 import {
   digitOut,
   digitSpring,
@@ -41,8 +42,9 @@ export type AmountChange = {
 
 export type AmountDisplayProps = {
   raw: string;
-  variant?: "amount" | "who";
+  variant?: "amount" | "who" | "result";
   kicker?: string | null;
+  kickerMark?: "check" | "diamond" | null;
   shakeToken?: number;
 };
 
@@ -74,6 +76,7 @@ export function AmountDisplay({
   raw,
   variant = "amount",
   kicker = null,
+  kickerMark = null,
   shakeToken = 0,
 }: AmountDisplayProps) {
   const reduced = useReducedMotion();
@@ -99,11 +102,24 @@ export function AmountDisplay({
         empty ? "Amount $0" : `Amount $${glyphs.map((glyph) => glyph.char).join("")}`
       }
     >
-      {kicker ? (
-        <p className="mb-1 font-atlas-mono text-[11px] uppercase tracking-[0.16em] text-stone">
-          {kicker}
-        </p>
-      ) : null}
+      <div className="relative mb-1 min-h-[1.1rem]">
+        <AnimatePresence mode="wait" initial={false}>
+          {kicker ? (
+            <motion.p
+              key={kicker}
+              className="absolute inset-x-0 top-0 flex items-center font-atlas-mono text-[11px] uppercase tracking-[0.16em] text-stone"
+              initial={reduced ? false : { opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={motionOrReduced(reduced, { duration: 0.25, ease: [0.16, 1, 0.3, 1] })}
+            >
+              {kickerMark === "check" ? <AtlasCheckMark /> : null}
+              {kickerMark === "diamond" ? <AtlasDiamondMark /> : null}
+              {kicker}
+            </motion.p>
+          ) : null}
+        </AnimatePresence>
+      </div>
       <motion.div
         className="flex items-baseline font-display font-medium tabular-nums leading-[.9] text-bone"
         animate={{ fontSize }}
@@ -231,6 +247,66 @@ function KeyCap({
   );
 }
 
+export function AmountKeypadPad({
+  onKey,
+}: {
+  onKey: (key: AmountKey) => void;
+}) {
+  return (
+    <div className="grid grid-cols-3 px-4 pb-3">
+      {AMOUNT_KEYS.map((key) => (
+        <KeyCap
+          key={key}
+          ariaLabel={
+            key === "backspace"
+              ? "Backspace"
+              : key === "."
+                ? "Decimal point"
+                : key
+          }
+          label={key === "backspace" ? <BackspaceGlyph /> : key}
+          onPress={() => onKey(key)}
+          onLongPress={key === "backspace" ? () => onKey("clear") : undefined}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function AmountPathActions({
+  zero,
+  onOwed,
+  onRecord,
+}: {
+  zero: boolean;
+  onOwed: () => void;
+  onRecord: () => void;
+}) {
+  const reduced = useReducedMotion();
+  return (
+    <div className="grid grid-cols-[1fr_1.4fr] gap-3 px-5 pb-6">
+      <motion.button
+        type="button"
+        className="atlas-action border border-hair-strong text-bone"
+        style={{ opacity: zero ? 0.38 : 1 }}
+        whileTap={reduced ? undefined : { scale: 0.98 }}
+        onClick={onOwed}
+      >
+        Owed
+      </motion.button>
+      <motion.button
+        type="button"
+        className="atlas-action border border-bone text-bone"
+        style={{ opacity: zero ? 0.38 : 1 }}
+        whileTap={reduced ? undefined : { scale: 0.98 }}
+        onClick={onRecord}
+      >
+        Record →
+      </motion.button>
+    </div>
+  );
+}
+
 export function AmountKeypad({
   value,
   defaultValue = "",
@@ -239,7 +315,6 @@ export function AmountKeypad({
   onRecord,
   captureKeyboard = true,
 }: AmountKeypadProps) {
-  const reduced = useReducedMotion();
   const [uncontrolled, setUncontrolled] = useState(defaultValue);
   const raw = value ?? uncontrolled;
   const [shakeToken, setShakeToken] = useState(0);
@@ -301,45 +376,12 @@ export function AmountKeypad({
       <div className="flex min-h-0 flex-1 items-center px-6">
         <AmountDisplay raw={raw} shakeToken={shakeToken} />
       </div>
-      <div className="grid grid-cols-3 px-4 pb-3">
-        {AMOUNT_KEYS.map((key) => (
-          <KeyCap
-            key={key}
-            ariaLabel={
-              key === "backspace"
-                ? "Backspace"
-                : key === "."
-                  ? "Decimal point"
-                  : key
-            }
-            label={key === "backspace" ? <BackspaceGlyph /> : key}
-            onPress={() => handleKey(key)}
-            onLongPress={
-              key === "backspace" ? () => handleKey("clear") : undefined
-            }
-          />
-        ))}
-      </div>
-      <div className="grid grid-cols-[1fr_1.4fr] gap-3 px-5 pb-6">
-        <motion.button
-          type="button"
-          className="atlas-action border border-hair-strong text-bone"
-          style={{ opacity: zero ? 0.38 : 1 }}
-          whileTap={reduced ? undefined : { scale: 0.98 }}
-          onClick={() => submit("owed")}
-        >
-          Owed
-        </motion.button>
-        <motion.button
-          type="button"
-          className="atlas-action border border-bone text-bone"
-          style={{ opacity: zero ? 0.38 : 1 }}
-          whileTap={reduced ? undefined : { scale: 0.98 }}
-          onClick={() => submit("record")}
-        >
-          Record →
-        </motion.button>
-      </div>
+      <AmountKeypadPad onKey={handleKey} />
+      <AmountPathActions
+        zero={zero}
+        onOwed={() => submit("owed")}
+        onRecord={() => submit("record")}
+      />
     </div>
   );
 }
