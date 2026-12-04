@@ -115,7 +115,9 @@ async function verify(width) {
         status: 200,
         headers: {
           "content-type": "image/png",
-          "access-control-allow-origin": "*",
+          "access-control-allow-origin":
+            route.request().headers()["origin"] || "http://127.0.0.1:5174",
+          "access-control-allow-credentials": "true",
         },
         body: signaturePng,
       });
@@ -126,8 +128,10 @@ async function verify(width) {
       return;
     }
     const headers = {
-      "access-control-allow-origin": "*",
-      "access-control-allow-headers": "x-admin-key",
+      "access-control-allow-origin":
+        route.request().headers()["origin"] || "http://127.0.0.1:5174",
+      "access-control-allow-credentials": "true",
+      "access-control-allow-headers": "x-admin-key, content-type",
       "content-type": "application/json",
     };
     if (route.request().method() === "OPTIONS") {
@@ -140,9 +144,68 @@ async function verify(width) {
       assert.ok(
         path.endsWith("/participants/placeholders") ||
           path.endsWith("/billing/subscriptions") ||
-          path.endsWith("/billing/subscription-plan-change"),
-        "Dashboard writes are limited to enrollment routes",
+          path.endsWith("/billing/subscription-plan-change") ||
+          path.endsWith("/billing/charges") ||
+          path.endsWith("/billing/invoices") ||
+          path.endsWith("/billing/ledger/payments"),
+        "Dashboard writes are limited to enrollment and billing ledger routes",
       );
+      if (path.endsWith("/billing/ledger/payments")) {
+        await route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            ok: true,
+            payment_id: "pay-synthetic",
+            receipt_id: "rcpt-synthetic",
+            account_id: "payer-one",
+            participant_id: person.participant_id,
+            amount_cents: 10000,
+            allocations: [],
+            balance_owed_cents: 0,
+          },
+        });
+        return;
+      }
+      if (path.endsWith("/billing/charges")) {
+        await route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            ok: true,
+            charge: {
+              id: "chg-synthetic",
+              account_id: "payer-one",
+              participant_id: person.participant_id,
+              amount_cents: 4500,
+              due_at: day,
+              status: "open",
+              description: "Manual charge",
+              outstanding_cents: 4500,
+            },
+          },
+        });
+        return;
+      }
+      if (path.endsWith("/billing/invoices")) {
+        await route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            ok: true,
+            invoice_id: "inv-synthetic",
+            invoice_number: "INV-0007",
+            account_id: "payer-one",
+            participant_id: person.participant_id,
+            issued_at: day,
+            due_at: day,
+            status: "issued",
+            total_cents: 4500,
+            charge_ids: ["chg-synthetic"],
+          },
+        });
+        return;
+      }
       await route.fulfill({
         status: 201,
         headers,
@@ -369,6 +432,74 @@ async function verify(width) {
           },
         ],
       };
+    else if (path.endsWith("/billing/people"))
+      data = {
+        ok: true,
+        rows: [
+          {
+            person_id: person.participant_id,
+            participant_id: person.participant_id,
+            full_name: person.full_name,
+            email: "casey.ray@tu-test.invalid",
+            cell_phone: "555-0100",
+            balance_owed_cents: 10000,
+            account_id: "payer-one",
+          },
+        ],
+      };
+    else if (path.includes("/billing/people/") && path.endsWith("/ledger"))
+      data = {
+        ok: true,
+        person: {
+          person_id: person.participant_id,
+          participant_id: person.participant_id,
+          full_name: person.full_name,
+          email: "casey.ray@tu-test.invalid",
+          cell_phone: "555-0100",
+        },
+        account: {
+          account_id: "payer-one",
+          role: "guardian",
+          status: "active",
+          primary_contact_name: "[TU-TEST] Payer One",
+        },
+        balance_owed_cents: 10000,
+        open_charges: [
+          {
+            id: "chg-synthetic",
+            amount_cents: 10000,
+            outstanding_cents: 10000,
+            due_at: day,
+            status: "open",
+            description: "Studio dues",
+          },
+        ],
+        invoices: [
+          {
+            id: "inv-synthetic",
+            invoice_number: "INV-0007",
+            issued_at: day,
+            due_at: day,
+            status: "issued",
+            total_cents: 10000,
+            notes: "Studio dues",
+            charge_ids: ["chg-synthetic"],
+          },
+        ],
+        payments: [],
+        receipts: [],
+        entries: [],
+      };
+    else if (path.includes("/billing/subscriptions/current"))
+      data = {
+        ok: true,
+        plan: {
+          id: "plan-group",
+          name: "Basic Group Plan",
+          price_cents: 10000,
+          is_active: true,
+        },
+      };
     else if (path.endsWith("/ar-aging"))
       data = {
         ok: true,
@@ -489,20 +620,15 @@ async function verify(width) {
     false,
     "Find a participant stays off Billing",
   );
-  const overview = page
-    .locator(".operator-panel")
-    .filter({
-      has: page.getByRole("heading", { name: "Receivables overview" }),
-    });
-  await page.waitForFunction(
-    () =>
-      [...document.querySelectorAll(".operator-panel")]
-        .find(
-          (p) => p.querySelector("h2")?.textContent === "Receivables overview",
-        )
-        ?.querySelector(".large-amount")?.textContent === "$100.00",
-  );
-  assert.equal(await overview.getByText("$200.00", { exact: true }).count(), 0);
+  if (width >= 1024) {
+    await page
+      .getByRole("button", { name: "[TU-TEST] Casey Ray No plan" })
+      .waitFor();
+    await page.getByText("$100.00 OWED", { exact: true }).waitFor();
+  } else {
+    await page.getByRole("button", { name: "Record →" }).waitFor();
+    await page.getByRole("button", { name: "Owed" }).waitFor();
+  }
   await nav.getByRole("link", { name: "People", exact: true }).click();
   await input.waitFor();
   assert.equal(await input.inputValue(), "Casey");
@@ -592,12 +718,13 @@ async function verify(width) {
     .waitFor();
 
   await nav.getByRole("link", { name: "Billing", exact: true }).click();
-  assert.equal(
-    await page
-      .getByRole("link", { name: "Open separate receipts tool" })
-      .getAttribute("href"),
-    "http://localhost:5176",
-  );
+  await page.getByRole("heading", { name: "Billing", exact: true }).waitFor();
+  if (width >= 1024) {
+    assert.equal(
+      await page.getByRole("link", { name: "Receipts tool" }).getAttribute("href"),
+      "http://localhost:5176",
+    );
+  }
 
   for (const name of [
     "Today",
@@ -698,7 +825,7 @@ async function verify(width) {
     await page.evaluate(() => localStorage.length + sessionStorage.length),
     0,
   );
-  await page.getByRole("button", { name: "Lock / Sign out" }).click();
+  await page.getByRole("button", { name: /^(Lock|Sign out)$/ }).click();
   await page.getByRole("button", { name: "Unlock workspace" }).waitFor();
   assert.equal(
     await page.getByLabel("Staff key", { exact: true }).inputValue(),

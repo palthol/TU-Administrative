@@ -5,6 +5,8 @@ export const easeExpo = [0.16, 1, 0.3, 1] as const;
 
 export const fade: Transition = { duration: 0.25, ease: easeExpo };
 export const slide: Transition = { duration: 0.42, ease: easeExpo };
+export const paneIn: Transition = { duration: 0.35, ease: easeExpo };
+export const paneOut: Transition = { duration: 0.14, ease: easeExpo };
 export const digitOut: Transition = { duration: 0.16, ease: easeExpo };
 export const keyFlash: Transition = { duration: 0.32, ease: easeExpo };
 export const shake: Transition = { duration: 0.42, ease: "easeOut" };

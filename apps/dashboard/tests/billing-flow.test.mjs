@@ -12,6 +12,24 @@ import {
   parseAmountCents,
 } from "../src/components/billing/amount-input.ts";
 import {
+  choosePath,
+  defaultChargeDueAt,
+  finalizeAmountRaw,
+  ledgerMethodFor,
+  paymentBlockMessage,
+  paymentNotesFor,
+  paymentRecordGate,
+  stepAfterWho,
+} from "../src/components/billing/flow-logic.ts";
+import {
+  createChargeBody,
+  createInvoiceBody,
+  parseLedgerPersonRow,
+  payerFromLedgerRow,
+  recordPaymentBody,
+} from "../src/lib/billing-ledger.ts";
+import { sampleBillingSubmitters } from "../src/components/billing/sample-payers.ts";
+import {
   BILLING_ACCOUNT_PLACEHOLDER_REASON,
   createPayerAccount,
   payerAccountRequest,
@@ -104,6 +122,7 @@ test("amount cents, commas, glyph keys, and display size follow the spec", () =>
   assert.equal(amountFontSize("1250"), 92);
   assert.equal(amountFontSize("12500"), 78);
   assert.equal(amountFontSize("125.50", "who"), 48);
+  assert.equal(amountFontSize("125.50", "result"), 64);
   assert.equal(eventToAmountKey({ key: "Backspace" }), "backspace");
   assert.equal(eventToAmountKey({ key: "," }), ".");
 });
@@ -205,6 +224,125 @@ test("createPayerAccount reuses Enrollment placeholder POST with account_name", 
   });
 });
 
+test("record vs owed chooses the payment or charge path", () => {
+  assert.equal(choosePath("record"), "pay");
+  assert.equal(choosePath("owed"), "charge");
+  assert.equal(stepAfterWho("pay"), "method");
+  assert.equal(stepAfterWho("charge"), "result");
+});
+
+test("leaving the amount step pads two decimal places so .00 can pop in", () => {
+  assert.equal(finalizeAmountRaw("125"), "125.00");
+  assert.equal(finalizeAmountRaw("125.5"), "125.50");
+  assert.equal(finalizeAmountRaw("125.50"), "125.50");
+  assert.equal(finalizeAmountRaw("0."), "0.00");
+});
+
+test("payments with nothing owed or an overpay are blocked before POST", () => {
+  assert.deepEqual(paymentRecordGate(12550, 0), {
+    ok: false,
+    reason: "nothing_owed",
+  });
+  assert.deepEqual(paymentRecordGate(12550, 8500), {
+    ok: false,
+    reason: "overpayment",
+  });
+  assert.deepEqual(paymentRecordGate(0, 8500), {
+    ok: false,
+    reason: "zero_amount",
+  });
+  assert.deepEqual(paymentRecordGate(8500, 8500), { ok: true });
+  assert.deepEqual(paymentRecordGate(4000, 8500), { ok: true });
+  assert.match(paymentBlockMessage("nothing_owed"), /Nothing is owed/);
+  assert.match(paymentBlockMessage("overpayment"), /more than the balance/);
+});
+
+test("charge due date defaults to 14 days and ledger methods map the six UI rows", () => {
+  assert.equal(defaultChargeDueAt("2026-12-01"), "2026-12-15");
+  assert.equal(ledgerMethodFor("cash"), "cash");
+  assert.equal(ledgerMethodFor("card"), "card");
+  assert.equal(ledgerMethodFor("venmo"), "other");
+  assert.equal(ledgerMethodFor("zelle"), "other");
+  assert.equal(ledgerMethodFor("cashapp"), "other");
+  assert.equal(ledgerMethodFor("other"), "other");
+  assert.equal(paymentNotesFor("venmo"), "Venmo");
+  assert.equal(paymentNotesFor("other", "Walk-in"), "Walk-in");
+});
+
+test("ledger payment and charge bodies match TU-api #75", () => {
+  const payment = recordPaymentBody({
+    personId: "11111111-1111-4111-8111-111111111111",
+    accountId: "acct-elena",
+    amountCents: 12550,
+    methodId: "venmo",
+    issuedBy: "Singh",
+    otherNote: "",
+    idempotencyKey: "idem-1",
+  });
+  assert.equal(payment.method, "other");
+  assert.equal(payment.notes, "Venmo");
+  assert.equal(payment.amount_cents, 12550);
+  assert.equal(payment.person_id, "11111111-1111-4111-8111-111111111111");
+  const charge = createChargeBody({
+    personId: "11111111-1111-4111-8111-111111111111",
+    amountCents: 4500,
+    description: "Manual charge",
+    dueAt: "2026-12-15",
+  });
+  assert.equal(charge.due_at, "2026-12-15");
+  assert.equal(charge.description, "Manual charge");
+  const invoice = createInvoiceBody({
+    personId: "11111111-1111-4111-8111-111111111111",
+    dueAt: "2026-12-15",
+    chargeIds: ["chg-1"],
+  });
+  assert.deepEqual(invoice.charge_ids, ["chg-1"]);
+});
+
+test("billing people rows split invented names and keep integer-cent balances", () => {
+  const row = parseLedgerPersonRow({
+    person_id: "payer-elena",
+    participant_id: "payer-elena",
+    full_name: "Elena Vasquez",
+    email: "elena.vasquez@example.invalid",
+    balance_owed_cents: 15000,
+    account_id: "acct-elena",
+  });
+  const person = payerFromLedgerRow(row);
+  assert.equal(person.firstName, "Elena");
+  assert.equal(person.lastName, "Vasquez");
+  assert.equal(person.balanceOwedCents, 15000);
+});
+
+test("preview submitter blocks a payment when Priya owes less than the amount", async () => {
+  const priya = SAMPLE_PAYERS.find((row) => row.firstName === "Priya");
+  const balances = new Map([[priya.id, priya.balanceOwedCents]]);
+  const api = sampleBillingSubmitters(balances);
+  const blocked = await api.recordPayment({
+    person: priya,
+    amountCents: 12550,
+    methodId: "cash",
+    otherNote: "",
+  });
+  assert.equal(blocked.kind, "blocked");
+  const alex = SAMPLE_PAYERS.find((row) => row.firstName === "Alex");
+  const nothing = await api.recordPayment({
+    person: alex,
+    amountCents: 12550,
+    methodId: "cash",
+    otherNote: "",
+  });
+  assert.equal(nothing.kind, "blocked");
+  const paid = await api.recordPayment({
+    person: priya,
+    amountCents: 8500,
+    methodId: "cash",
+    otherNote: "",
+  });
+  assert.equal(paid.kind, "ok");
+  assert.equal(paid.value.receipt.receipt_id.startsWith("rcpt-sample"), true);
+});
+
 test("sample payers are invented names only", () => {
   for (const person of SAMPLE_PAYERS) {
     assert.match(person.id, /^payer-/);
@@ -219,8 +357,8 @@ test("preview route is registered and billing components live under src/componen
   assert.match(main, /path="\/preview\/billing"/);
   assert.match(main, /BillingPreviewPage/);
   const preview = readFileSync(join(dir, "../src/pages/BillingPreview.tsx"), "utf8");
-  assert.match(preview, /AmountKeypad/);
-  assert.match(preview, /PayerPicker/);
+  assert.match(preview, /PhoneFlow/);
+  assert.match(preview, /BillingDesktop/);
   assert.match(preview, /SAMPLE_PAYERS/);
-  assert.doesNotMatch(preview, /billing-docs/);
+  assert.match(preview, /sampleBillingSubmitters/);
 });

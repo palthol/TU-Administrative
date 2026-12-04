@@ -107,9 +107,10 @@ export function amountGlyphs(raw: string): AmountGlyph[] {
 
 export function amountFontSize(
   raw: string,
-  variant: "amount" | "who" = "amount",
+  variant: "amount" | "who" | "result" = "amount",
 ): number {
   if (variant === "who") return 48;
+  if (variant === "result") return 64;
   const digits = integerDigitCount(raw);
   if (digits >= 5) return 78;
   if (digits >= 4) return 92;
