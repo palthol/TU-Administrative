@@ -16,12 +16,16 @@ import {
   ALREADY_ENROLLED_MESSAGE,
   API_UNAVAILABLE_MESSAGE,
   BOARD_STATUS_FILTERS,
+  EMPTY_ENROLL_EXISTING_FORM,
   EMPTY_PLACEHOLDER_FORM,
+  ENROLLMENT_PAYMENT_METHOD_OPTIONS,
   NEEDS_ACCOUNT_NOTE,
   NO_CHARGE_NOTE,
   PLAN_SAVING_NOTE,
   createdPlaceholderSummary,
   displayName,
+  dollarsInputFromCents,
+  enrollExistingChargeNote,
   enrolledPersonSummary,
   enrollmentFlags,
   enrollmentToday,
@@ -30,6 +34,7 @@ import {
   rowHasAccount,
   rowPlanSelectOptions,
   selectedPlanId,
+  subscriptionScheduleLabel,
   uniqueAccounts,
   unenrolledMatches,
   validateEnrollExistingForm,
@@ -175,6 +180,7 @@ function PlanCell({
   const disabled =
     !canAssign || plansUnavailable || saving || options.length === 0;
   const status = row.subscription?.status?.trim();
+  const schedule = subscriptionScheduleLabel(row.subscription);
 
   async function onChange(event: ChangeEvent<HTMLSelectElement>) {
     const planId = event.currentTarget.value;
@@ -252,6 +258,9 @@ function PlanCell({
       ) : null}
       {status ? (
         <p className="plan-note">{status.replaceAll("_", " ")}</p>
+      ) : null}
+      {schedule ? (
+        <p className="plan-note">{schedule}</p>
       ) : null}
     </div>
   );
@@ -850,6 +859,12 @@ function EnrollExistingForm({
   const [selected, setSelected] = useState<EnrollmentRow | null>(null);
   const [planId, setPlanId] = useState("");
   const [startDate, setStartDate] = useState("");
+  const [billingDay, setBillingDay] = useState("");
+  const [firstPaymentReceived, setFirstPaymentReceived] = useState(false);
+  const [amountDollars, setAmountDollars] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("");
+  const [paidAt, setPaidAt] = useState(() => enrollmentToday());
+  const [reference, setReference] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
@@ -857,6 +872,26 @@ function EnrollExistingForm({
   const listId = "enroll-person-results";
   const inputRef = useRef<HTMLInputElement>(null);
   const matches = selected ? [] : unenrolledMatches(unenrolledRows, query);
+
+  function prefillAmountFromPlan(nextPlanId: string) {
+    const plan = plans.find((item) => item.id === nextPlanId);
+    if (plan && plan.price_cents > 0) {
+      setAmountDollars(dollarsInputFromCents(plan.price_cents));
+    }
+  }
+
+  function resetEnrollForm() {
+    setSelected(null);
+    setQuery("");
+    setPlanId("");
+    setStartDate("");
+    setBillingDay("");
+    setFirstPaymentReceived(false);
+    setAmountDollars("");
+    setPaymentMethod("");
+    setPaidAt(enrollmentToday());
+    setReference("");
+  }
 
   const choose = useCallback((row: EnrollmentRow) => {
     setSelected(row);
@@ -867,15 +902,22 @@ function EnrollExistingForm({
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     const validated = validateEnrollExistingForm({
+      ...EMPTY_ENROLL_EXISTING_FORM,
       participant_id: selected?.participant_id ?? "",
       account_id: selected?.account_id ?? "",
       plan_id: planId,
       start_date: startDate,
+      billing_day: billingDay,
+      first_payment_received: firstPaymentReceived,
+      amount_dollars: amountDollars,
+      payment_method: paymentMethod,
+      paid_at: paidAt,
+      reference,
     });
     if (!validated.ok) {
       setErrors(validated.errors);
       setMessageKind("err");
-      setMessage("Choose a person and a plan before enrolling.");
+      setMessage("Fix the highlighted fields before enrolling.");
       return;
     }
     setErrors({});
@@ -896,12 +938,13 @@ function EnrollExistingForm({
             result.value.plan_name ||
             plans.find((plan) => plan.id === planId)?.name,
           start_date: result.value.start_date || startDate,
+          billing_day: result.value.billing_day,
+          next_charge_date: result.value.next_charge_date,
+          payment_id: result.value.payment_id,
+          receipt_id: result.value.receipt_id,
         }),
       );
-      setSelected(null);
-      setQuery("");
-      setPlanId("");
-      setStartDate("");
+      resetEnrollForm();
       onEnrolled();
       return;
     }
@@ -1009,7 +1052,11 @@ function EnrollExistingForm({
               id="enroll-plan"
               value={planId}
               aria-invalid={Boolean(errors.plan_id)}
-              onChange={(event) => setPlanId(event.target.value)}
+              onChange={(event) => {
+                const nextPlanId = event.target.value;
+                setPlanId(nextPlanId);
+                prefillAmountFromPlan(nextPlanId);
+              }}
             >
               <option value="">Choose a plan</option>
               {plans.map((plan) => (
@@ -1029,9 +1076,110 @@ function EnrollExistingForm({
             onChange={(event) => setStartDate(event.target.value)}
           />
         </Field>
-        <p className="scope-note">{NO_CHARGE_NOTE}</p>
+        <Field
+          id="enroll-billing-day"
+          label="Billing day (1–31)"
+          hint="Leave blank for calendar-month billing."
+          error={errors.billing_day}
+        >
+          <Input
+            id="enroll-billing-day"
+            type="number"
+            min={1}
+            max={31}
+            step={1}
+            inputMode="numeric"
+            value={billingDay}
+            aria-invalid={Boolean(errors.billing_day)}
+            onChange={(event) => setBillingDay(event.target.value)}
+          />
+        </Field>
+        <label className="check-filter">
+          <input
+            type="checkbox"
+            checked={firstPaymentReceived}
+            onChange={(event) => {
+              const checked = event.target.checked;
+              setFirstPaymentReceived(checked);
+              if (checked && !amountDollars) prefillAmountFromPlan(planId);
+              if (checked && !paidAt) setPaidAt(enrollmentToday());
+            }}
+          />
+          First payment received
+        </label>
+        {firstPaymentReceived ? (
+          <>
+            <Field
+              id="enroll-amount"
+              label="Amount"
+              hint="Dollars. Prefills from the selected plan."
+              error={errors.amount_dollars}
+            >
+              <Input
+                id="enroll-amount"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder="100.00"
+                value={amountDollars}
+                aria-invalid={Boolean(errors.amount_dollars)}
+                onChange={(event) => setAmountDollars(event.target.value)}
+              />
+            </Field>
+            <Field
+              id="enroll-payment-method"
+              label="Payment method"
+              error={errors.payment_method}
+            >
+              <select
+                id="enroll-payment-method"
+                value={paymentMethod}
+                aria-invalid={Boolean(errors.payment_method)}
+                onChange={(event) => setPaymentMethod(event.target.value)}
+              >
+                <option value="">Choose a method</option>
+                {ENROLLMENT_PAYMENT_METHOD_OPTIONS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              id="enroll-paid-at"
+              label="Paid date"
+              error={errors.paid_at}
+            >
+              <Input
+                id="enroll-paid-at"
+                type="date"
+                value={paidAt}
+                aria-invalid={Boolean(errors.paid_at)}
+                onChange={(event) => setPaidAt(event.target.value)}
+              />
+            </Field>
+            <Field
+              id="enroll-reference"
+              label="Reference (optional)"
+              hint='Short note such as "Pay Link" or a check number.'
+            >
+              <Input
+                id="enroll-reference"
+                autoComplete="off"
+                value={reference}
+                onChange={(event) => setReference(event.target.value)}
+              />
+            </Field>
+          </>
+        ) : null}
+        <p className="scope-note">
+          {enrollExistingChargeNote(firstPaymentReceived)}
+        </p>
         <Button type="submit" disabled={saving || plansUnavailable}>
-          {saving ? "Enrolling…" : "Enroll without charging"}
+          {saving
+            ? "Enrolling…"
+            : firstPaymentReceived
+              ? "Enroll and record payment"
+              : "Enroll without charging"}
         </Button>
         {message ? (
           <p
