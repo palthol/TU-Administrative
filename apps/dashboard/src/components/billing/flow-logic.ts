@@ -293,7 +293,7 @@ export function buildInvoiceDocument(input: BuiltInvoiceInput): Invoice {
     invoice_number: formatInvoiceNumber(input.invoiceNumber) || input.invoiceNumber,
     issued_at: input.issuedAt,
     due_at: input.dueAt,
-    status: input.status ?? "sent",
+    status: input.status ?? "issued",
     gym_name: "Temple Underground",
     bill_to: {
       name: input.personName,

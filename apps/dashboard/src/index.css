@@ -955,6 +955,15 @@ button.flag-badge {
   filter: invert(0.85);
   opacity: 0.6;
 }
+.billing-atlas input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.billing-atlas input[type="number"]::-webkit-inner-spin-button,
+.billing-atlas input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
 @media (prefers-reduced-motion: reduce) {
   .billing-atlas *,
   .billing-atlas *::before,

@@ -1,7 +1,12 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Staff } from "../../lib/operator.ts";
-import type { PersonLedger } from "../../lib/billing-ledger.ts";
+import type {
+  BillingResult,
+  LedgerInvoice,
+  PersonLedger,
+  UpdatedSubscriptionSchedule,
+} from "../../lib/billing-ledger.ts";
 import { HairRule } from "./atlas-ui.tsx";
 import { DetailPane } from "./DetailPane.tsx";
 import { PeopleList } from "./PeopleList.tsx";
@@ -119,6 +124,10 @@ export function BillingDesktop({
   onCloseSheet,
   onComplete,
   onOpenReceipt,
+  onInvoiceUpdated,
+  onMarkSent,
+  onScheduleUpdated,
+  onUpdateSchedule,
 }: {
   staff: Staff;
   receiptsUrl: string | null;
@@ -140,6 +149,13 @@ export function BillingDesktop({
   onCloseSheet: () => void;
   onComplete: () => void;
   onOpenReceipt: (paymentId: string) => void;
+  onInvoiceUpdated?: (invoice: LedgerInvoice) => void;
+  onMarkSent?: (invoiceId: string) => Promise<BillingResult<LedgerInvoice>>;
+  onScheduleUpdated?: (schedule: UpdatedSubscriptionSchedule) => void;
+  onUpdateSchedule?: (
+    subscriptionId: string,
+    input: { billing_day: number | null; next_charge_date: string | null },
+  ) => Promise<BillingResult<UpdatedSubscriptionSchedule>>;
 }) {
   const reduced = useReducedMotion();
   useEffect(() => {
@@ -185,9 +201,14 @@ export function BillingDesktop({
         ledger={ledger}
         loading={ledgerLoading}
         error={ledgerError}
+        connection={connection}
         onNewCharge={() => onOpenSheet("charge")}
         onRecordPayment={() => onOpenSheet("pay")}
         onOpenReceipt={onOpenReceipt}
+        onInvoiceUpdated={onInvoiceUpdated}
+        onMarkSent={onMarkSent}
+        onScheduleUpdated={onScheduleUpdated}
+        onUpdateSchedule={onUpdateSchedule}
       />
       </div>
       <HairRule

@@ -8,7 +8,11 @@ import {
   withCreatedAccount,
   type PayerPerson,
 } from "@/components/billing";
-import { sampleLedgerFor } from "@/components/billing/sample-payers.ts";
+import {
+  sampleLedgerFor,
+  sampleMarkInvoiceSent,
+  sampleUpdateSubscriptionSchedule,
+} from "@/components/billing/sample-payers.ts";
 import { PhoneFlow } from "@/components/billing/PhoneFlow.tsx";
 import { BillingDesktop } from "@/components/billing/BillingDesktop.tsx";
 import type { BillingPath } from "@/components/billing/flow-logic.ts";
@@ -80,6 +84,22 @@ export default function BillingPreviewPage() {
           onCloseSheet={() => setSheet(null)}
           onComplete={syncBalances}
           onOpenReceipt={() => undefined}
+          onMarkSent={async (invoiceId) => {
+            if (!selected) {
+              return { kind: "error", error: "Invoice not found." };
+            }
+            return sampleMarkInvoiceSent(sampleLedgerFor(selected), invoiceId);
+          }}
+          onUpdateSchedule={async (subscriptionId, input) => {
+            if (!selected) {
+              return { kind: "error", error: "Subscription not found." };
+            }
+            return sampleUpdateSubscriptionSchedule(
+              sampleLedgerFor(selected),
+              subscriptionId,
+              input,
+            );
+          }}
         />
       ) : (
         <main className="flex min-h-dvh items-center justify-center bg-cellar">

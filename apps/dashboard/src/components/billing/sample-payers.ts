@@ -6,8 +6,14 @@ import {
   paymentBlockMessage,
   paymentRecordGate,
 } from "./flow-logic.ts";
-import type { PersonLedger } from "../../lib/billing-ledger.ts";
+import type {
+  BillingResult,
+  LedgerInvoice,
+  PersonLedger,
+  UpdatedSubscriptionSchedule,
+} from "../../lib/billing-ledger.ts";
 import type { PhoneFlowSubmitters } from "./PhoneFlow.tsx";
+import { atlasInvoiceStatus } from "./invoice-status.ts";
 
 /** Fake desk sample only — never real athlete data. */
 export const SAMPLE_PAYERS: PayerPerson[] = [
@@ -112,6 +118,7 @@ export function sampleLedgerFor(person: PayerPerson): PersonLedger {
           account_id: person.accountId,
           participant_id: person.id,
           issued_at: "2026-12-01",
+          sent_at: null,
           due_at: "2026-12-15",
           status: "issued",
           total_cents: 15000,
@@ -119,11 +126,25 @@ export function sampleLedgerFor(person: PayerPerson): PersonLedger {
           charge_ids: ["chg-sample-elena"],
         },
         {
+          id: "inv-sample-7",
+          invoice_number: "INV-0007",
+          account_id: person.accountId,
+          participant_id: person.id,
+          issued_at: "2026-12-04",
+          sent_at: "2026-12-04T15:00:00.000Z",
+          due_at: "2026-12-18",
+          status: "sent",
+          total_cents: 15000,
+          notes: "Unlimited",
+          charge_ids: ["chg-sample-elena-sent"],
+        },
+        {
           id: "inv-sample-4",
           invoice_number: "INV-0004",
           account_id: person.accountId,
           participant_id: person.id,
           issued_at: "2026-11-01",
+          sent_at: "2026-11-02T15:00:00.000Z",
           due_at: "2026-11-15",
           status: "paid",
           total_cents: 15000,
@@ -136,6 +157,7 @@ export function sampleLedgerFor(person: PayerPerson): PersonLedger {
           account_id: person.accountId,
           participant_id: person.id,
           issued_at: "2026-10-01",
+          sent_at: null,
           due_at: "2026-10-15",
           status: "void",
           total_cents: 4500,
@@ -170,6 +192,9 @@ export function sampleLedgerFor(person: PayerPerson): PersonLedger {
       ],
       plan_name: person.plan,
       plan_price_cents: 15000,
+      subscription_id: "sub-sample-elena",
+      billing_day: 16,
+      next_charge_date: "2026-12-16",
     };
   }
   return {
@@ -197,6 +222,53 @@ export function sampleLedgerFor(person: PayerPerson): PersonLedger {
     receipts: [],
     plan_name: person.plan,
     plan_price_cents: null,
+    subscription_id: person.plan ? `sub-sample-${person.id}` : null,
+    billing_day: null,
+    next_charge_date: null,
+  };
+}
+
+/** Preview-only mark-sent. Invented timestamps only. */
+export async function sampleMarkInvoiceSent(
+  ledger: PersonLedger,
+  invoiceId: string,
+): Promise<BillingResult<LedgerInvoice>> {
+  const row = ledger.invoices.find((invoice) => invoice.id === invoiceId);
+  if (!row) return { kind: "error", error: "Invoice not found." };
+  if (atlasInvoiceStatus(row.status) === "void") {
+    return { kind: "error", error: "This invoice is already void." };
+  }
+  return {
+    kind: "ok",
+    value: {
+      ...row,
+      status: "sent",
+      sent_at: "2026-12-12T16:00:00.000Z",
+    },
+  };
+}
+
+/** Preview-only schedule save. Invented dates only. */
+export async function sampleUpdateSubscriptionSchedule(
+  ledger: PersonLedger,
+  subscriptionId: string,
+  input: { billing_day: number | null; next_charge_date: string | null },
+): Promise<BillingResult<UpdatedSubscriptionSchedule>> {
+  if (!ledger.subscription_id || ledger.subscription_id !== subscriptionId) {
+    return { kind: "error", error: "Subscription not found." };
+  }
+  return {
+    kind: "ok",
+    value: {
+      subscription_id: subscriptionId,
+      account_id: ledger.account?.account_id ?? null,
+      participant_id: ledger.person.participant_id,
+      plan_definition_id: null,
+      status: "active",
+      billing_day: input.billing_day,
+      next_charge_date: input.next_charge_date,
+      automatic_billing_starts_at: input.next_charge_date,
+    },
   };
 }
 
@@ -262,6 +334,7 @@ export function sampleBillingSubmitters(
             account_id: person.accountId,
             participant_id: person.id,
             issued_at: issuedAt,
+            sent_at: null,
             due_at: dueAt,
             status: "issued",
             total_cents: amountCents,
@@ -277,7 +350,7 @@ export function sampleBillingSubmitters(
             planName: person.plan,
             accountName: person.accountName,
             description,
-            status: "sent",
+            status: "issued",
           }),
         },
       };

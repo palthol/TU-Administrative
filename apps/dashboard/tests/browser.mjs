@@ -493,12 +493,15 @@ async function verify(width) {
     else if (path.includes("/billing/subscriptions/current"))
       data = {
         ok: true,
+        id: "sub-synthetic",
         plan: {
           id: "plan-group",
           name: "Basic Group Plan",
           price_cents: 10000,
           is_active: true,
         },
+        billing_day: 16,
+        next_charge_date: "2026-12-16",
       };
     else if (path.endsWith("/ar-aging"))
       data = {

@@ -119,6 +119,12 @@ test("invoice view is numbered with issue, due, bill-to, paid, and balance due",
     containsDatabaseId(text, SAMPLE_INVOICE.invoice_id, SAMPLE_INVOICE.line_items[0].charge_id),
     false,
   );
+  const issuedModel = buildInvoiceViewModel({
+    ...SAMPLE_INVOICE,
+    status: "issued",
+  });
+  assert.equal(issuedModel.statusLabel, "ISSUED");
+  assert.equal(issuedModel.rows.find((row) => row.label === "Status")?.gold, false);
 });
 
 test("share copy is friendly and omits ledger ids", () => {

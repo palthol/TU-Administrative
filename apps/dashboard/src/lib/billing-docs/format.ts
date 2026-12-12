@@ -26,6 +26,7 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
 
 export const INVOICE_STATUS_LABEL: Record<InvoiceStatus, string> = {
   draft: "Draft",
+  issued: "Issued",
   sent: "Sent",
   paid: "Paid",
   void: "Void",

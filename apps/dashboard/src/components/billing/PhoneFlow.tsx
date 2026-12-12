@@ -68,6 +68,7 @@ import {
   recordLedgerPayment,
   resultMessage,
 } from "../../lib/billing-ledger.ts";
+import { atlasInvoiceStatus, invoiceStatusLabel } from "./invoice-status.ts";
 
 export type PhoneFlowSubmitters = {
   recordPayment: (input: {
@@ -170,7 +171,7 @@ function liveSubmitters(
             planName: person.plan,
             accountName: person.accountName,
             description,
-            status: "sent",
+            status: atlasInvoiceStatus(invoice.value.status),
           }),
         },
       };
@@ -516,7 +517,7 @@ export function PhoneFlow({
                 plan={person?.plan?.trim() || "No plan"}
                 issued={formatBillingDate(invoice.issued_at)}
                 due={formatBillingDate(invoice.due_at)}
-                status="SENT"
+                status={invoiceStatusLabel(invoice.status)}
                 reference={formatInvoiceNumber(invoice.invoice_number)}
                 invoice={invoice}
                 onDone={resetToAmount}
