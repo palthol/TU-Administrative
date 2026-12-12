@@ -9,7 +9,21 @@ export default {
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
       },
+      fontFamily: {
+        display: ['"Big Shoulders Display"', 'sans-serif'],
+        atlas: ['"Source Sans 3"', 'system-ui', 'sans-serif'],
+        'atlas-mono': ['"IBM Plex Mono"', 'ui-monospace', 'monospace'],
+      },
+      transitionTimingFunction: {
+        expo: 'cubic-bezier(.16, 1, .3, 1)',
+      },
       colors: {
+        cellar: 'var(--tu-cellar)',
+        bone: 'var(--tu-bone)',
+        stone: 'var(--tu-stone)',
+        gold: 'var(--tu-gold)',
+        hair: 'var(--tu-hair)',
+        'hair-strong': 'var(--tu-hair-strong)',
         border: 'hsl(var(--border))',
         input: 'hsl(var(--input))',
         ring: 'hsl(var(--ring))',

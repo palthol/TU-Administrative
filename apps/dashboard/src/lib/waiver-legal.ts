@@ -1,5 +1,5 @@
 // Locale copy matches TU-api services/api/src/pdf/legal/legalCopy.js.
-// content_version is printed on the document; the API selects copy by locale only.
+// content_version is printed on the metadata page; the API selects copy by locale only.
 
 export type LegalSection = { title: string; body: string };
 export type LegalCopy = {

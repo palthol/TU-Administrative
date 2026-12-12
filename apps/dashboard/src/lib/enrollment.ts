@@ -1,8 +1,9 @@
-import { formatMoney, isDate } from "./operator.ts";
+import { formatMoney, isDate, localDate } from "./operator.ts";
 
 export const ENROLLMENT_BOARD_PATH = "/api/admin/billing/enrollment-board";
 export const PLACEHOLDERS_PATH = "/api/admin/participants/placeholders";
 export const SUBSCRIPTIONS_PATH = "/api/admin/billing/subscriptions";
+export const PLAN_CHANGE_PATH = "/api/admin/billing/subscription-plan-change";
 export const PLANS_PATH = "/api/admin/billing/plans";
 
 export const API_UNAVAILABLE_MESSAGE = "API not available yet";
@@ -10,6 +11,36 @@ export const ALREADY_ENROLLED_MESSAGE =
   "This person already has an active subscription. No new enrollment was created.";
 export const NO_CHARGE_NOTE =
   "Creating a subscription does not create a charge.";
+export const PREPAID_CHARGE_NOTE =
+  "This enrollment records a first payment and receipt.";
+export const NEEDS_ACCOUNT_NOTE = "Needs an account first";
+export const PLAN_SAVING_NOTE = "Saving…";
+export const CALENDAR_MONTH_LABEL = "Calendar month";
+
+export const ENROLLMENT_PAYMENT_METHODS = [
+  "card",
+  "cash",
+  "cashapp",
+  "venmo",
+  "paypal",
+  "zelle",
+  "other",
+] as const;
+export type EnrollmentPaymentMethod =
+  (typeof ENROLLMENT_PAYMENT_METHODS)[number];
+
+export const ENROLLMENT_PAYMENT_METHOD_OPTIONS: ReadonlyArray<{
+  id: EnrollmentPaymentMethod;
+  label: string;
+}> = [
+  { id: "card", label: "Card" },
+  { id: "cash", label: "Cash" },
+  { id: "cashapp", label: "Cash App" },
+  { id: "venmo", label: "Venmo" },
+  { id: "paypal", label: "PayPal" },
+  { id: "zelle", label: "Zelle" },
+  { id: "other", label: "Other" },
+];
 
 export const BOARD_STATUS_FILTERS = [
   "all",
@@ -35,6 +66,10 @@ export type EnrollmentSubscription = {
   plan_name: string | null;
   status: string | null;
   start_date: string | null;
+  billing_day: number | null;
+  next_charge_date: string | null;
+  payment_id?: string | null;
+  receipt_id?: string | null;
 };
 
 export type EnrollmentRow = {
@@ -106,6 +141,14 @@ export type PlaceholderRequest = {
   account_name?: string;
   plan_id?: string;
   start_date?: string;
+  create_initial_charge?: false;
+};
+
+export type InitialPaymentRequest = {
+  amount_cents: number;
+  method: EnrollmentPaymentMethod;
+  paid_at?: string;
+  reference?: string;
 };
 
 export type SubscriptionRequest = {
@@ -113,16 +156,55 @@ export type SubscriptionRequest = {
   plan_id: string;
   account_id?: string;
   start_date?: string;
+  billing_day?: number;
+  create_initial_charge?: false;
+  initial_payment?: InitialPaymentRequest;
 };
+
+export type PlanChangeRequest = {
+  subscription_id: string;
+  plan_id: string;
+  effective_date?: string;
+};
+
+export type PlanSelectOption = {
+  id: string;
+  label: string;
+};
+
+export type PlanAssignment =
+  | { kind: "noop" }
+  | { kind: "blocked"; reason: "no_account" }
+  | { kind: "create"; body: SubscriptionRequest }
+  | { kind: "swap"; body: PlanChangeRequest; confirm: string };
 
 export type EnrollExistingFormValues = {
   participant_id: string;
   account_id: string;
   plan_id: string;
   start_date: string;
+  billing_day: string;
+  first_payment_received: boolean;
+  amount_dollars: string;
+  payment_method: string;
+  paid_at: string;
+  reference: string;
 };
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export const EMPTY_ENROLL_EXISTING_FORM: EnrollExistingFormValues = {
+  participant_id: "",
+  account_id: "",
+  plan_id: "",
+  start_date: "",
+  billing_day: "",
+  first_payment_received: false,
+  amount_dollars: "",
+  payment_method: "",
+  paid_at: "",
+  reference: "",
+};
 
 export const EMPTY_PLACEHOLDER_FORM: PlaceholderFormValues = {
   first_name: "",
@@ -234,6 +316,202 @@ export function planOptionLabel(plan: EnrollmentPlan): string {
   return `${plan.name} — ${price} · ${cadence}`;
 }
 
+export function enrollmentToday(now = new Date()): string {
+  return localDate(now);
+}
+
+export function formatDayOrdinal(day: number): string {
+  const remainder100 = day % 100;
+  const remainder10 = day % 10;
+  if (remainder100 >= 11 && remainder100 <= 13) return `${day}th`;
+  if (remainder10 === 1) return `${day}st`;
+  if (remainder10 === 2) return `${day}nd`;
+  if (remainder10 === 3) return `${day}rd`;
+  return `${day}th`;
+}
+
+export function formatChargeMonthDay(value: string): string | null {
+  const isoDate = value.trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const date = new Date(`${isoDate}T12:00:00Z`);
+  if (!Number.isFinite(date.getTime())) return null;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
+export function enrollmentScheduleSummary(
+  billingDay: number | null | undefined,
+  nextChargeDate: string | null | undefined,
+): string {
+  const hasDay =
+    typeof billingDay === "number" &&
+    Number.isInteger(billingDay) &&
+    billingDay >= 1 &&
+    billingDay <= 31;
+  const nextLabel = nextChargeDate
+    ? formatChargeMonthDay(nextChargeDate)
+    : null;
+  if (hasDay && nextLabel) {
+    return `Bills on the ${formatDayOrdinal(billingDay)} · next ${nextLabel}`;
+  }
+  if (hasDay) return `Bills on the ${formatDayOrdinal(billingDay)}`;
+  if (nextLabel) return `Next ${nextLabel}`;
+  return "";
+}
+
+export function subscriptionScheduleLabel(
+  subscription: EnrollmentSubscription | null | undefined,
+): string | null {
+  if (!subscription) return null;
+  const status = subscription.status?.trim().toLowerCase();
+  if (status && status !== "active") return null;
+  return (
+    enrollmentScheduleSummary(
+      subscription.billing_day,
+      subscription.next_charge_date,
+    ) || CALENDAR_MONTH_LABEL
+  );
+}
+
+export function parseBillingDayInput(
+  raw: string,
+): { ok: true; value: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) {
+    return {
+      ok: false,
+      error: "Billing day must be a whole number from 1 to 31.",
+    };
+  }
+  const day = Number(trimmed);
+  if (day < 1 || day > 31) {
+    return {
+      ok: false,
+      error: "Billing day must be a whole number from 1 to 31.",
+    };
+  }
+  return { ok: true, value: day };
+}
+
+export function dollarsToCents(raw: string): number | null {
+  const cleaned = raw.trim().replace(/[$,\s]/g, "");
+  if (!cleaned) return null;
+  const match = cleaned.match(/^(\d+)(?:\.(\d{1,2}))?$/);
+  if (!match) return null;
+  const dollars = Number(match[1]);
+  const centsPart = (match[2] ?? "00").padEnd(2, "0");
+  const cents = dollars * 100 + Number(centsPart);
+  if (!Number.isSafeInteger(cents) || cents <= 0) return null;
+  return cents;
+}
+
+export function dollarsInputFromCents(cents: number): string {
+  if (!Number.isInteger(cents) || cents < 0) return "";
+  return (cents / 100).toFixed(2);
+}
+
+export function isEnrollmentPaymentMethod(
+  value: string,
+): value is EnrollmentPaymentMethod {
+  return (ENROLLMENT_PAYMENT_METHODS as readonly string[]).includes(value);
+}
+
+export function enrollExistingChargeNote(
+  firstPaymentReceived: boolean,
+): string {
+  return firstPaymentReceived ? PREPAID_CHARGE_NOTE : NO_CHARGE_NOTE;
+}
+
+export function toSubscriptionCreateJson(
+  body: SubscriptionRequest,
+): Record<string, unknown> {
+  const json: Record<string, unknown> = {
+    participant_id: body.participant_id,
+    plan_id: body.plan_id,
+  };
+  if (body.account_id) json.account_id = body.account_id;
+  if (body.start_date) json.start_date = body.start_date;
+  if (body.billing_day != null) json.billing_day = body.billing_day;
+  if (body.initial_payment) {
+    json.initial_payment = body.initial_payment;
+    return json;
+  }
+  json.create_initial_charge = false;
+  return json;
+}
+
+export function rowHasAccount(row: EnrollmentRow): boolean {
+  return Boolean(row.account_id?.trim());
+}
+
+export function selectedPlanId(row: EnrollmentRow): string {
+  return row.subscription?.plan_id?.trim() || "";
+}
+
+export function rowPlanSelectOptions(
+  plans: EnrollmentPlan[],
+  row: EnrollmentRow,
+): PlanSelectOption[] {
+  const options = plans.map((plan) => ({
+    id: plan.id,
+    label: planOptionLabel(plan),
+  }));
+  const currentId = selectedPlanId(row);
+  if (currentId && !options.some((option) => option.id === currentId)) {
+    options.unshift({
+      id: currentId,
+      label: row.subscription?.plan_name?.trim() || "Current plan",
+    });
+  }
+  return options;
+}
+
+export function planSwapConfirmMessage(
+  row: EnrollmentRow,
+  nextPlanName: string,
+): string {
+  const current = row.subscription?.plan_name?.trim() || "the current plan";
+  const next = nextPlanName.trim() || "the selected plan";
+  return `Change ${displayName(row)} from ${current} to ${next}? This does not create a charge.`;
+}
+
+export function planAssignmentForSelection(
+  row: EnrollmentRow,
+  planId: string,
+  today: string,
+  nextPlanName = "",
+): PlanAssignment {
+  const nextPlanId = planId.trim();
+  const currentPlanId = selectedPlanId(row);
+  if (!rowHasAccount(row)) return { kind: "blocked", reason: "no_account" };
+  if (!nextPlanId || nextPlanId === currentPlanId) return { kind: "noop" };
+  if (!row.subscription) {
+    return {
+      kind: "create",
+      body: {
+        participant_id: row.participant_id,
+        plan_id: nextPlanId,
+        account_id: row.account_id?.trim(),
+        start_date: today,
+        create_initial_charge: false,
+      },
+    };
+  }
+  return {
+    kind: "swap",
+    body: {
+      subscription_id: row.subscription.id,
+      plan_id: nextPlanId,
+      effective_date: today,
+    },
+    confirm: planSwapConfirmMessage(row, nextPlanName),
+  };
+}
+
 function requiredName(value: string, label: string): string | undefined {
   return value.trim() ? undefined : `${label} is required.`;
 }
@@ -309,6 +587,7 @@ export function validatePlaceholderForm(
   if (form.plan_id.trim()) {
     body.plan_id = form.plan_id.trim();
     if (form.start_date.trim()) body.start_date = form.start_date.trim();
+    body.create_initial_charge = false;
   }
   return { ok: true, body };
 }
@@ -324,6 +603,38 @@ export function validateEnrollExistingForm(
   if (!form.plan_id.trim()) errors.plan_id = "Choose a plan.";
   const startDate = optionalDate(form.start_date, "Start date");
   if (startDate) errors.start_date = startDate;
+  const billingDay = parseBillingDayInput(form.billing_day);
+  if (!billingDay.ok) errors.billing_day = billingDay.error;
+
+  let initialPayment: InitialPaymentRequest | undefined;
+  if (form.first_payment_received) {
+    const amountCents = dollarsToCents(form.amount_dollars);
+    if (amountCents == null) {
+      errors.amount_dollars = "Enter a positive amount.";
+    }
+    const method = form.payment_method.trim();
+    if (!isEnrollmentPaymentMethod(method)) {
+      errors.payment_method = "Choose a payment method.";
+    }
+    const paidAt = form.paid_at.trim();
+    if (!paidAt) errors.paid_at = "Paid date is required.";
+    else if (!isDate(paidAt)) errors.paid_at = "Paid date must be a valid date.";
+    if (
+      amountCents != null &&
+      isEnrollmentPaymentMethod(method) &&
+      paidAt &&
+      isDate(paidAt)
+    ) {
+      initialPayment = {
+        amount_cents: amountCents,
+        method,
+        paid_at: paidAt,
+      };
+      const reference = form.reference.trim();
+      if (reference) initialPayment.reference = reference;
+    }
+  }
+
   if (Object.keys(errors).length) return { ok: false, errors };
   const body: SubscriptionRequest = {
     participant_id: form.participant_id.trim(),
@@ -331,6 +642,11 @@ export function validateEnrollExistingForm(
   };
   if (form.account_id.trim()) body.account_id = form.account_id.trim();
   if (form.start_date.trim()) body.start_date = form.start_date.trim();
+  if (billingDay.ok && billingDay.value != null) {
+    body.billing_day = billingDay.value;
+  }
+  if (initialPayment) body.initial_payment = initialPayment;
+  else body.create_initial_charge = false;
   return { ok: true, body };
 }
 
@@ -357,13 +673,32 @@ export function enrolledPersonSummary(result: {
   last_name: string;
   plan_name?: string | null;
   start_date?: string | null;
+  billing_day?: number | null;
+  next_charge_date?: string | null;
+  payment_id?: string | null;
+  receipt_id?: string | null;
 }): string {
   const name = displayName(result) || "This person";
   const plan = result.plan_name?.trim() || "the selected plan";
   const start = result.start_date?.trim()
     ? ` from ${result.start_date.trim()}`
     : "";
-  return `${name} is enrolled on ${plan}${start}. ${NO_CHARGE_NOTE}`;
+  let message = `${name} is enrolled on ${plan}${start}.`;
+  if (result.payment_id || result.receipt_id) {
+    const recorded = [
+      result.payment_id ? `payment ${result.payment_id}` : null,
+      result.receipt_id ? `receipt ${result.receipt_id}` : null,
+    ].filter((part): part is string => Boolean(part));
+    message += ` First payment recorded (${recorded.join(", ")}).`;
+  } else {
+    message += ` ${NO_CHARGE_NOTE}`;
+  }
+  const schedule = enrollmentScheduleSummary(
+    result.billing_day,
+    result.next_charge_date,
+  );
+  if (schedule) message += ` ${schedule}.`;
+  return message;
 }
 
 export function isUnavailableStatus(status: number): boolean {

@@ -50,7 +50,7 @@ const navCopy: Record<Destination, string> = {
   Today: "Start with the person in front of you.",
   People: "Find the right person and their linked payer.",
   Enrollment: "Placeholder people and subscription enrollment.",
-  Billing: "Review payer context before making a financial decision.",
+  Billing: "Record a payment or add a charge.",
   Classes: "The gym’s local day, in time order.",
   More: "Reports and the tools behind the desk.",
 };
@@ -437,7 +437,7 @@ function Workspace({
           ) : null}
         </header>
         <main id="workspace-main" className="workspace-main" tabIndex={-1}>
-          <div className="page-heading">
+          <div className="page-heading" hidden={nav === "Billing"}>
             <div>
               <p className="eyebrow">
                 {nav === "Today" ? today : "TEMPLE UNDERGROUND"}
@@ -499,12 +499,13 @@ function Workspace({
             </div>
           )}
           {visited.includes("Billing") && (
-            <div hidden={nav !== "Billing"}>
+            <div hidden={nav !== "Billing"} className="billing-workspace">
               <Billing
                 connection={connection}
+                staff={staff}
                 payer={payer}
-                onPeople={() => go("People")}
                 receiptsUrl={receiptsUrl}
+                onNavigate={(name) => go(name)}
               />
             </div>
           )}

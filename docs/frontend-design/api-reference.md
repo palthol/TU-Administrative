@@ -76,6 +76,54 @@ Error: `display_name_required`.
 
 ---
 
+## Billing ledger (Cash App-style)  ⚠️ TU-api #75/#76, schema not applied to production
+
+Dashboard Billing (`#billing`) codes against these routes. Same admin cookie /
+`x-admin-key`. Money is integer cents. `person_id` and `participant_id` are aliases.
+If `GET /billing/people` is `404`/`501`/`503` (`ledger_schema_unavailable`), the
+screen shows **API not available yet**.
+
+### `GET /api/admin/billing/people?limit=100&offset=0`
+Searchable list with each person's open balance. Dashboard fetches pages of 100
+and filters names client-side (the API `q` requires 2+ characters).
+Success: `{ ok:true, rows:[{ person_id, participant_id, full_name, email, cell_phone, balance_owed_cents, account_id }] }`.
+Does **not** include plan, member-since, or last payment.
+
+### `GET /api/admin/billing/people/:personId/ledger`
+Per-person ledger. Success: `{ ok:true, person, account, balance_owed_cents, open_charges, invoices, payments, receipts, entries }`.
+Dashboard also calls `GET /api/admin/billing/subscriptions/current?participant_id=`
+to fill plan name/price when that route is available.
+
+### `POST /api/admin/billing/charges`
+Owed path. Body `{ person_id, account_id?, amount_cents, description, due_at }` (`due_at` is `YYYY-MM-DD`;
+dashboard defaults to today+14 and sends `description` `"Manual charge"` or the plan name).
+Success: `{ ok:true, charge:{ id, amount_cents, due_at, status:"open", outstanding_cents, … } }`.
+
+### `POST /api/admin/billing/charges/:chargeId/void`
+Not wired in this Billing screen. Body `{ reason }`.
+
+### `POST /api/admin/billing/ledger/payments`
+Record path. Body `{ person_id, account_id?, amount_cents, method:"cash"|"card"|"other", issued_by, notes?, idempotency_key? }`.
+Always creates a `money_in` receipt. Blocked `409 nothing_owed` / `overpayment_not_allowed`
+(both include `balance_owed_cents`). Dashboard maps Venmo / Zelle / Cash App to `method:"other"`
+plus a notes prefix because those are not first-class ledger methods.
+Success: `{ ok:true, payment_id, receipt_id, amount_cents, allocations, balance_owed_cents }`.
+There is no `GET /billing/receipts/:id`; the UI reloads the person ledger after a payment.
+
+### `POST /api/admin/billing/invoices`
+Creates a numbered invoice from open uninvoiced charges. Dashboard sends the charge just
+created on the Owed path. Body `{ person_id, account_id?, due_at?, charge_ids?, created_by? }`.
+Success: `{ ok:true, invoice_id, invoice_number:"INV-0001", issued_at, due_at, status:"issued", total_cents, charge_ids }`.
+
+### `GET /api/admin/billing/invoices/:invoiceId`
+Print payload: `{ ok:true, invoice, person, account, lines[] }`.
+
+### `POST /api/admin/billing/generate-subscription-charges`
+TU-api #76. Owner/finance only. **Not wired** on the Billing screen (no automatic pay-now /
+generate-now control). Body/query `{ dry_run?: boolean }`.
+
+---
+
 ## Billing — formal payment
 
 ### `POST /api/admin/billing/record-payment`
@@ -184,7 +232,8 @@ Body:
   "dob_placeholder_reason?":"Family did not know the date",
   "placeholder_reason":"Walk-in, paperwork later",
   "account_id?":"uuid", "account_name?":"Blake household",
-  "plan_id?":"uuid", "start_date?":"2026-12-01" }
+  "plan_id?":"uuid", "start_date?":"2026-12-01",
+  "create_initial_charge?":false }
 ```
 Success `201`: `{ ok:true, participant:{ id, first_name, last_name, is_placeholder,
 placeholder_reason, dob_is_placeholder }, account_id, subscription|null }`.
@@ -194,9 +243,19 @@ enrolls without creating a charge.
 
 ### `POST /api/admin/billing/subscriptions`
 Name-based enrollment for an existing person. No initial charge.
-Body `{ "participant_id", "account_id?", "plan_id", "start_date?" }`.
+Body `{ "participant_id", "account_id?", "plan_id", "start_date?", "create_initial_charge": false }`.
+The dashboard always sends `create_initial_charge: false`. Omitting the flag on a paid
+monthly plan lets the API create a charge.
 Success `201`: `{ ok:true, subscription }`.
 `409` if the participant already has an active subscription.
+
+### `POST /api/admin/billing/subscription-plan-change`  ⚠️ sibling TU-api PR
+Swap an existing subscription onto a different plan. No charge.
+Body `{ "subscription_id", "plan_id", "effective_date?" }`. `effective_date` defaults to
+today (`YYYY-MM-DD`) when omitted; the dashboard sends today.
+Success `200`: `{ ok:true, subscription? }`.
+4xx is shown on the enrollment row (`error` string when present). `404`/`501` is treated
+as **API not available yet**.
 
 ---
 
@@ -263,9 +322,11 @@ Errors: `not_found` (404), `audit_not_found` (404).
 People → Open signed PDF does not navigate to `documentPdfUrl`. That stored object is the
 archived upload and can be an incomplete layout. The dashboard instead loads the matching
 row from `GET /api/admin/reporting/views/waiver-documents` and the signature image from
-`signatureUrl`, then builds a reading copy in the browser. Download uses those same bytes.
-The archived object and `documentSha256` are not rewritten. If the signature image or the
-waiver row cannot be read, the panel shows an error and does not open a partial file.
+`signatureUrl`, then builds a reading copy in the browser. The reading copy keeps waiver
+ID, signed timestamp, content version, and locale off the waiver pages (ID is in the
+footer) and puts those fields on a final optional metadata page. Download uses those same
+bytes. The archived object and `documentSha256` are not rewritten. If the signature image
+or the waiver row cannot be read, the panel shows an error and does not open a partial file.
 
 ### `GET /api/viewer/waiver-documents`  (Cloudflare Access, no admin key)
 Same query options as `reporting/views/waiver-documents`; reads `view_waiver_documents`.

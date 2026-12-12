@@ -6,10 +6,27 @@ const PAGE_WIDTH = 612;
 const PAGE_HEIGHT = 792;
 const MARGIN = 54;
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
-const CONTENT_TOP = PAGE_HEIGHT - MARGIN;
-const CONTENT_BOTTOM = 72;
+const HEADER_TITLE_Y = PAGE_HEIGHT - 38;
+const HEADER_SUBTITLE_Y = PAGE_HEIGHT - 52;
+const HEADER_RULE_Y = PAGE_HEIGHT - 60;
+const CONTENT_TOP = PAGE_HEIGHT - 76;
+const CONTENT_BOTTOM = 78;
+const FOOTER_RULE_Y = 64;
+const FOOTER_TEXT_Y = 48;
+const LABEL_WIDTH = 128;
+const LABEL_GAP = 12;
+const VALUE_WIDTH = CONTENT_WIDTH - LABEL_WIDTH - LABEL_GAP;
 const SIGNATURE_BOX_WIDTH = Math.min(360, CONTENT_WIDTH);
 const SIGNATURE_BOX_HEIGHT = 96;
+const INK = rgb(0, 0, 0);
+const GYM_NAME = "Temple Underground";
+const DOCUMENT_TITLE = "Health assessment and waiver";
+const METADATA_TITLE = "Document metadata";
+const METADATA_NOTICE = "Record metadata, optional to print";
+const METADATA_EXPLAIN =
+  "This page is not part of the signed waiver. Print it only when you need the record details. The preceding pages are the complete document.";
+const READING_COPY_NOTE =
+  "Reading copy of the signed record. The archived file and audit hash were not changed.";
 
 const LAYOUT_MESSAGE =
   "The signed document could not be assembled completely, so it was not opened.";
@@ -64,7 +81,7 @@ export type PlacedText = {
   width: number;
   height: number;
   font: FontKind;
-  region: "body" | "footer";
+  region: "header" | "body" | "footer" | "metadata";
 };
 
 export type PlacedImage = {
@@ -77,12 +94,15 @@ export type PlacedImage = {
 
 export type WaiverPdfPlacement = {
   pageCount: number;
+  contentPageCount: number;
   texts: PlacedText[];
   signature: PlacedImage & { caption: string; box: PlacedImage };
 };
 
 type DrawImage = PlacedImage & { png: Uint8Array };
 type DrawRect = PlacedImage;
+type DrawRule = { page: number; y: number; thickness: number };
+type PageKind = "content" | "metadata";
 
 export type WaiverPdfInput = {
   waiverId: string;
@@ -137,6 +157,17 @@ export function isMinorAtSigning(
   const adult = Date.UTC(birth.y + 18, birth.m - 1, birth.d);
   const signedUtc = Date.UTC(signed.y, signed.m - 1, signed.d);
   return signedUtc < adult;
+}
+
+function formatSignedDate(value: string | null | undefined): string | null {
+  const day = signedDay(value);
+  if (!day) return asText(value);
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "UTC",
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(new Date(Date.UTC(day.y, day.m - 1, day.d)));
 }
 
 function utcDay(value: unknown): string | null {
@@ -367,8 +398,10 @@ class PageLayout {
   readonly texts: PlacedText[] = [];
   readonly images: DrawImage[] = [];
   readonly rects: DrawRect[] = [];
+  readonly rules: DrawRule[] = [];
   private page = 0;
-  private baseline = CONTENT_TOP - 16;
+  private baseline = CONTENT_TOP;
+  private readonly kinds: PageKind[] = ["content"];
   private readonly regular: PDFFont;
   private readonly bold: PDFFont;
 
@@ -381,11 +414,49 @@ class PageLayout {
     return kind === "bold" ? this.bold : this.regular;
   }
 
+  private region(): "body" | "metadata" {
+    return this.kinds[this.page] === "metadata" ? "metadata" : "body";
+  }
+
+  private place(
+    page: number,
+    text: string,
+    x: number,
+    y: number,
+    size: number,
+    kind: FontKind,
+    region: PlacedText["region"],
+  ): PlacedText {
+    const font = this.face(kind);
+    const safe = sanitize(text, font);
+    const width = font.widthOfTextAtSize(safe, size);
+    if (x < MARGIN - 0.01 || x + width > PAGE_WIDTH - MARGIN + 0.01) {
+      throw new WaiverDocumentError(LAYOUT_MESSAGE, "text outside the content box");
+    }
+    const run: PlacedText = {
+      page,
+      text: safe,
+      x,
+      y,
+      size,
+      width,
+      height: size,
+      font: kind,
+      region,
+    };
+    this.texts.push(run);
+    return run;
+  }
+
   private breakPage() {
+    const next: PageKind = this.kinds[this.page] === "metadata" ? "metadata" : "content";
     this.page += 1;
-    this.baseline = CONTENT_TOP - 10;
-    this.line("Temple Underground health assessment and waiver", 10, "bold", 3);
-    this.line("Continued", 9, "regular", 8);
+    this.kinds.push(next);
+    this.baseline = CONTENT_TOP;
+  }
+
+  private ensureSpace(height: number) {
+    if (this.baseline < CONTENT_BOTTOM + height) this.breakPage();
   }
 
   private line(text: string, size: number, kind: FontKind, leading: number, x = MARGIN) {
@@ -395,25 +466,12 @@ class PageLayout {
     if (width > CONTENT_WIDTH + 0.01) {
       throw new WaiverDocumentError(LAYOUT_MESSAGE, "line wider than the content box");
     }
-    if (this.baseline < CONTENT_BOTTOM + size) this.breakPage();
-    if (x < MARGIN || x + width > MARGIN + CONTENT_WIDTH + 0.01) {
-      throw new WaiverDocumentError(LAYOUT_MESSAGE, "text outside the content box");
-    }
-    this.texts.push({
-      page: this.page,
-      text: safe,
-      x,
-      y: this.baseline,
-      size,
-      width,
-      height: size,
-      font: kind,
-      region: "body",
-    });
+    this.ensureSpace(size);
+    this.place(this.page, safe, x, this.baseline, size, kind, this.region());
     this.baseline -= size + leading;
   }
 
-  paragraph(text: string, size: number, kind: FontKind, leading = 4) {
+  paragraph(text: string, size: number, kind: FontKind, leading = 3, after = 8) {
     const font = this.face(kind);
     const safe = sanitize(text, font) || "Not recorded";
     const lines = wrapText(safe, font, size, CONTENT_WIDTH);
@@ -421,28 +479,72 @@ class PageLayout {
     if (compact(lines.join("")) !== compact(safe)) {
       throw new WaiverDocumentError(LAYOUT_MESSAGE, "wrapped text dropped characters");
     }
-    for (const line of lines) this.line(line, size, kind, leading);
+    for (let index = 0; index < lines.length; index++) {
+      this.line(lines[index], size, kind, index === lines.length - 1 ? after : leading);
+    }
   }
 
-  heading(text: string) {
-    if (this.baseline < CONTENT_BOTTOM + 13 + 8 + 22) this.breakPage();
+  heading(text: string, hold = 24) {
+    this.ensureSpace(11 + 28 + hold);
+    this.baseline -= 12;
+    this.line(text, 11, "bold", 5);
+    this.rules.push({ page: this.page, y: this.baseline + 3, thickness: 0.5 });
     this.baseline -= 8;
-    this.paragraph(text, 13, "bold", 6);
   }
 
   field(label: string, value: string | null) {
-    this.paragraph(label, 8, "bold", 2);
-    this.paragraph(value?.trim() || "Not recorded", 11, "regular", 7);
+    const labelSize = 8;
+    const valueSize = 10;
+    const leading = 3;
+    const after = 8;
+    const labelFont = this.bold;
+    const valueFont = this.regular;
+    const safeLabel = sanitize(label, labelFont);
+    const safeValue = sanitize(value?.trim() || "Not recorded", valueFont);
+    const labelLines = wrapText(safeLabel, labelFont, labelSize, LABEL_WIDTH);
+    const valueLines = wrapText(safeValue, valueFont, valueSize, VALUE_WIDTH);
+    const compact = (value: string) => value.replace(/\s+/g, "");
+    if (compact(valueLines.join("")) !== compact(safeValue)) {
+      throw new WaiverDocumentError(LAYOUT_MESSAGE, "wrapped text dropped characters");
+    }
+    const rows = Math.max(labelLines.length, valueLines.length);
+    const rowHeight = valueSize + leading;
+    this.ensureSpace(valueSize + (rows - 1) * rowHeight + 2);
+    const start = this.baseline;
+    for (let index = 0; index < labelLines.length; index++) {
+      this.place(
+        this.page,
+        labelLines[index],
+        MARGIN,
+        start - index * rowHeight,
+        labelSize,
+        "bold",
+        this.region(),
+      );
+    }
+    for (let index = 0; index < valueLines.length; index++) {
+      this.place(
+        this.page,
+        valueLines[index],
+        MARGIN + LABEL_WIDTH + LABEL_GAP,
+        start - index * rowHeight,
+        valueSize,
+        "regular",
+        this.region(),
+      );
+    }
+    this.baseline = start - (rows - 1) * rowHeight - valueSize - after;
   }
 
   signature(caption: string, image: { png: Uint8Array; width: number; height: number }) {
-    const size = 12;
-    if (this.baseline < CONTENT_BOTTOM + size + 8 + SIGNATURE_BOX_HEIGHT) this.breakPage();
+    const size = 11;
+    const nameBlock = 70;
+    this.ensureSpace(size + 8 + SIGNATURE_BOX_HEIGHT + nameBlock);
     const captionBaseline = this.baseline;
     this.line(caption, size, "bold", 8);
     const boxTop = captionBaseline - size - 8;
     const boxBottom = boxTop - SIGNATURE_BOX_HEIGHT;
-    const pad = 6;
+    const pad = 8;
     const scale = Math.min(
       (SIGNATURE_BOX_WIDTH - pad * 2) / image.width,
       (SIGNATURE_BOX_HEIGHT - pad * 2) / image.height,
@@ -462,57 +564,55 @@ class PageLayout {
       height: SIGNATURE_BOX_HEIGHT,
     });
     this.images.push({ page: this.page, png: image.png, x, y, width, height });
-    this.baseline = boxBottom - 12;
+    this.baseline = boxBottom - 14;
     return { captionBaseline, boxBottom };
   }
 
-  get pageCount() {
-    return this.page + 1;
+  startMetadataPage() {
+    this.page += 1;
+    this.kinds.push("metadata");
+    this.baseline = CONTENT_TOP;
   }
 
-  footer(note: string, hash: string | null) {
-    const font = this.regular;
+  decorate(waiverId: string) {
     for (let page = 0; page < this.pageCount; page++) {
-      const pageLabel = `Page ${page + 1} of ${this.pageCount}`;
-      const pageWidth = font.widthOfTextAtSize(pageLabel, 8);
-      const noteText = sanitize(note, font);
-      this.texts.push({
+      const kind = this.kinds[page];
+      const continued = kind === "content" && page > 0;
+      const subtitle =
+        kind === "metadata"
+          ? METADATA_TITLE
+          : continued
+            ? `${DOCUMENT_TITLE} (continued)`
+            : DOCUMENT_TITLE;
+      this.place(page, GYM_NAME, MARGIN, HEADER_TITLE_Y, 13, "bold", "header");
+      this.place(page, subtitle, MARGIN, HEADER_SUBTITLE_Y, 9, "regular", "header");
+      this.rules.push({ page, y: HEADER_RULE_Y, thickness: 1 });
+      this.rules.push({ page, y: FOOTER_RULE_Y, thickness: 0.4 });
+      const idSize = 7;
+      this.place(page, `Waiver ID  ${waiverId}`, MARGIN, FOOTER_TEXT_Y, idSize, "regular", "footer");
+      const pageLabel =
+        kind === "metadata"
+          ? "Optional to print"
+          : `Page ${page + 1} of ${this.contentPageCount}`;
+      const pageWidth = this.regular.widthOfTextAtSize(pageLabel, idSize);
+      this.place(
         page,
-        text: noteText,
-        x: MARGIN,
-        y: 48,
-        size: 8,
-        width: font.widthOfTextAtSize(noteText, 8),
-        height: 8,
-        font: "regular",
-        region: "footer",
-      });
-      this.texts.push({
-        page,
-        text: pageLabel,
-        x: PAGE_WIDTH - MARGIN - pageWidth,
-        y: 36,
-        size: 8,
-        width: pageWidth,
-        height: 8,
-        font: "regular",
-        region: "footer",
-      });
-      if (hash) {
-        const hashLabel = `Audit hash ${hash}`;
-        this.texts.push({
-          page,
-          text: hashLabel,
-          x: MARGIN,
-          y: 36,
-          size: 8,
-          width: font.widthOfTextAtSize(hashLabel, 8),
-          height: 8,
-          font: "regular",
-          region: "footer",
-        });
-      }
+        pageLabel,
+        PAGE_WIDTH - MARGIN - pageWidth,
+        FOOTER_TEXT_Y,
+        idSize,
+        "regular",
+        "footer",
+      );
     }
+  }
+
+  get pageCount() {
+    return this.kinds.length;
+  }
+
+  get contentPageCount() {
+    return this.kinds.filter((kind) => kind === "content").length;
   }
 }
 
@@ -532,16 +632,12 @@ export async function composeWaiverPdf(input: WaiverPdfInput): Promise<{
   const caption = minor ? "Parent or guardian signature" : "Participant signature";
   const legal = getLegalCopy(input.locale);
 
-  layout.paragraph("Temple Underground health assessment and waiver", 16, "bold", 12);
+  layout.heading("Participant");
   layout.field("Full name", input.fullName);
   layout.field("Date of birth", input.dateOfBirth);
   layout.field("Email", input.email);
   layout.field("Phone", input.phone);
   layout.field("Address", input.address);
-  layout.field("Locale", input.locale);
-  layout.field("Content version", input.contentVersion);
-  layout.field("Signed", input.signedAt);
-  layout.field("Waiver id", input.waiverId);
 
   layout.heading("Emergency contact");
   layout.field("Name", input.emergencyName);
@@ -554,28 +650,38 @@ export async function composeWaiverPdf(input: WaiverPdfInput): Promise<{
 
   layout.heading("Waiver terms");
   for (const section of [legal.release, legal.indemnification, legal.media, legal.acknowledgement]) {
-    layout.paragraph(section.title, 11, "bold", 3);
-    layout.paragraph(section.body, 10, "regular", 8);
+    layout.paragraph(section.title, 11, "bold", 2, 6);
+    layout.paragraph(section.body, 10, "regular", 3, 10);
   }
 
   layout.heading("Confirmation");
   layout.field("Terms accepted", input.consent);
   for (const item of input.initials) layout.field(item.label, item.value);
 
-  layout.heading("Signature");
+  layout.heading("Signature", 8 + SIGNATURE_BOX_HEIGHT + 70);
   if (minor) {
     layout.paragraph(
       "Participant was under 18 on the signed date. The stored mark is the parent or guardian signature.",
       10,
       "regular",
+      3,
       8,
     );
   }
   layout.signature(caption, cropped);
-  layout.footer(
-    "Reading copy of the signed record. The archived file and audit hash were not changed.",
-    input.documentSha256,
-  );
+  layout.field("Signed name", input.fullName);
+  layout.field("Date signed", formatSignedDate(input.signedAt));
+
+  layout.startMetadataPage();
+  layout.paragraph(METADATA_NOTICE, 11, "bold", 2, 6);
+  layout.paragraph(METADATA_EXPLAIN, 9, "regular", 3, 12);
+  layout.field("Waiver ID", input.waiverId);
+  layout.field("Signed timestamp", input.signedAt);
+  layout.field("Content version", input.contentVersion);
+  layout.field("Locale", input.locale);
+  layout.field("Audit hash", input.documentSha256);
+  layout.paragraph(READING_COPY_NOTE, 9, "regular", 3, 8);
+  layout.decorate(input.waiverId);
 
   const signature = layout.images[0];
   const box = layout.rects[0];
@@ -609,8 +715,17 @@ export async function composeWaiverPdf(input: WaiverPdfInput): Promise<{
     if (text.x < MARGIN - 0.01 || text.x + text.width > PAGE_WIDTH - MARGIN + 0.01) {
       throw new WaiverDocumentError(LAYOUT_MESSAGE, "text clipped at the page edge");
     }
-    if (text.region === "body" && (text.y < CONTENT_BOTTOM || text.y > CONTENT_TOP)) {
+    if (
+      (text.region === "body" || text.region === "metadata") &&
+      (text.y < CONTENT_BOTTOM || text.y > CONTENT_TOP)
+    ) {
       throw new WaiverDocumentError(LAYOUT_MESSAGE, "text outside the page body");
+    }
+    if (text.region === "header" && (text.y < HEADER_RULE_Y || text.y > PAGE_HEIGHT - 24)) {
+      throw new WaiverDocumentError(LAYOUT_MESSAGE, "header outside the header band");
+    }
+    if (text.region === "footer" && (text.y > CONTENT_BOTTOM || text.y < 24)) {
+      throw new WaiverDocumentError(LAYOUT_MESSAGE, "footer outside the footer band");
     }
   }
   const footers = layout.texts.filter((text) => text.region === "footer");
@@ -627,13 +742,21 @@ export async function composeWaiverPdf(input: WaiverPdfInput): Promise<{
 
   for (let index = 0; index < layout.pageCount; index++) pdf.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
   const embedded = await pdf.embedPng(cropped.png);
+  for (const rule of layout.rules) {
+    pdf.getPage(rule.page).drawLine({
+      start: { x: MARGIN, y: rule.y },
+      end: { x: PAGE_WIDTH - MARGIN, y: rule.y },
+      thickness: rule.thickness,
+      color: INK,
+    });
+  }
   for (const text of layout.texts) {
     pdf.getPage(text.page).drawText(text.text, {
       x: text.x,
       y: text.y,
       size: text.size,
       font: text.font === "bold" ? bold : regular,
-      color: rgb(0.1, 0.12, 0.16),
+      color: INK,
     });
   }
   pdf.getPage(box.page).drawRectangle({
@@ -642,7 +765,7 @@ export async function composeWaiverPdf(input: WaiverPdfInput): Promise<{
     width: box.width,
     height: box.height,
     borderWidth: 1,
-    borderColor: rgb(0.45, 0.48, 0.52),
+    borderColor: INK,
     color: rgb(1, 1, 1),
   });
   pdf.getPage(signature.page).drawImage(embedded, {
@@ -658,6 +781,7 @@ export async function composeWaiverPdf(input: WaiverPdfInput): Promise<{
     bytes,
     placement: {
       pageCount: layout.pageCount,
+      contentPageCount: layout.contentPageCount,
       texts: layout.texts,
       signature: {
         page: signature.page,
@@ -674,4 +798,18 @@ export async function composeWaiverPdf(input: WaiverPdfInput): Promise<{
 
 export function documentText(placement: WaiverPdfPlacement): string {
   return placement.texts.map((text) => text.text).join("\n");
+}
+
+export function documentBodyText(placement: WaiverPdfPlacement): string {
+  return placement.texts
+    .filter((text) => text.region === "body")
+    .map((text) => text.text)
+    .join("\n");
+}
+
+export function documentMetadataText(placement: WaiverPdfPlacement): string {
+  return placement.texts
+    .filter((text) => text.region === "metadata")
+    .map((text) => text.text)
+    .join("\n");
 }
