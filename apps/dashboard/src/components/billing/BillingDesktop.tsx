@@ -5,6 +5,7 @@ import type {
   BillingResult,
   LedgerInvoice,
   PersonLedger,
+  UpdatedSubscriptionSchedule,
 } from "../../lib/billing-ledger.ts";
 import { HairRule } from "./atlas-ui.tsx";
 import { DetailPane } from "./DetailPane.tsx";
@@ -125,6 +126,8 @@ export function BillingDesktop({
   onOpenReceipt,
   onInvoiceUpdated,
   onMarkSent,
+  onScheduleUpdated,
+  onUpdateSchedule,
 }: {
   staff: Staff;
   receiptsUrl: string | null;
@@ -148,6 +151,11 @@ export function BillingDesktop({
   onOpenReceipt: (paymentId: string) => void;
   onInvoiceUpdated?: (invoice: LedgerInvoice) => void;
   onMarkSent?: (invoiceId: string) => Promise<BillingResult<LedgerInvoice>>;
+  onScheduleUpdated?: (schedule: UpdatedSubscriptionSchedule) => void;
+  onUpdateSchedule?: (
+    subscriptionId: string,
+    input: { billing_day: number | null; next_charge_date: string | null },
+  ) => Promise<BillingResult<UpdatedSubscriptionSchedule>>;
 }) {
   const reduced = useReducedMotion();
   useEffect(() => {
@@ -199,6 +207,8 @@ export function BillingDesktop({
         onOpenReceipt={onOpenReceipt}
         onInvoiceUpdated={onInvoiceUpdated}
         onMarkSent={onMarkSent}
+        onScheduleUpdated={onScheduleUpdated}
+        onUpdateSchedule={onUpdateSchedule}
       />
       </div>
       <HairRule

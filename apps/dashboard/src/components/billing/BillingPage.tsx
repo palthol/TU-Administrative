@@ -5,6 +5,7 @@ import { ReceiptDocument } from "../../lib/billing-docs/ReceiptDocument.tsx";
 import type { PaymentMethod, Receipt } from "../../lib/billing-docs/types.ts";
 import {
   applyLedgerInvoiceUpdate,
+  applyLedgerScheduleUpdate,
   fetchPersonLedger,
   listBillingPeople,
   resultMessage,
@@ -12,6 +13,7 @@ import {
   type Connection,
   type LedgerInvoice,
   type PersonLedger,
+  type UpdatedSubscriptionSchedule,
 } from "../../lib/billing-ledger.ts";
 import type { Account, Staff } from "../../lib/operator.ts";
 import { BillingDesktop, type BillingDestination } from "./BillingDesktop.tsx";
@@ -265,6 +267,11 @@ export function BillingPage({
         onInvoiceUpdated={(invoice: LedgerInvoice) => {
           setLedger((current) =>
             current ? applyLedgerInvoiceUpdate(current, invoice) : current,
+          );
+        }}
+        onScheduleUpdated={(schedule: UpdatedSubscriptionSchedule) => {
+          setLedger((current) =>
+            current ? applyLedgerScheduleUpdate(current, schedule) : current,
           );
         }}
       />

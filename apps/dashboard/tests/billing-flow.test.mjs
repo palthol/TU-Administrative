@@ -30,15 +30,25 @@ import {
 } from "../src/components/billing/flow-logic.ts";
 import {
   applyLedgerInvoiceUpdate,
+  applyLedgerScheduleUpdate,
+  BILLING_DAY_RANGE_MESSAGE,
   createChargeBody,
   createInvoiceBody,
+  formatSubscriptionSchedule,
   invoiceMarkSentPath,
   markInvoiceSent,
+  parseBillingDay,
+  parseBillingDayInput,
   parseLedgerInvoice,
   parseLedgerPersonRow,
+  parseNextChargeDateInput,
   parsePersonLedger,
+  parseSubscriptionSchedule,
   payerFromLedgerRow,
   recordPaymentBody,
+  subscriptionPath,
+  subscriptionScheduleBody,
+  updateSubscriptionSchedule,
 } from "../src/lib/billing-ledger.ts";
 import {
   BILLING_ACCOUNT_PLACEHOLDER_REASON,
@@ -63,6 +73,7 @@ import {
   sampleBillingSubmitters,
   sampleLedgerFor,
   sampleMarkInvoiceSent,
+  sampleUpdateSubscriptionSchedule,
 } from "../src/components/billing/sample-payers.ts";
 
 const connection = { apiBase: "http://localhost:3001", adminKey: "test-key" };
@@ -519,6 +530,9 @@ test("markInvoiceSent posts the TU-api mark-sent path and patches ledger state",
         receipts: [],
         plan_name: "Unlimited",
         plan_price_cents: 15000,
+        subscription_id: "sub-sample-elena",
+        billing_day: 16,
+        next_charge_date: "2026-12-16",
       },
       result.value,
     );
@@ -573,6 +587,252 @@ test("sample mark-sent flips an issued desk invoice to sent with sent_at", async
   );
 });
 
+test("current subscription schedule parses id, billing_day, and next_charge_date", () => {
+  const anniversary = parseSubscriptionSchedule({
+    ok: true,
+    id: "sub-sample-elena",
+    plan: { id: "plan-unlimited", name: "Unlimited", price_cents: 15000 },
+    billing_day: 16,
+    next_charge_date: "2026-12-16",
+  });
+  assert.equal(anniversary.id, "sub-sample-elena");
+  assert.equal(anniversary.billing_day, 16);
+  assert.equal(anniversary.next_charge_date, "2026-12-16");
+
+  const aliased = parseSubscriptionSchedule({
+    subscription_id: "sub-from-alias",
+    billing_day: "31",
+    next_charge_date: "2027-01-31T12:00:00.000Z",
+  });
+  assert.equal(aliased.id, "sub-from-alias");
+  assert.equal(aliased.billing_day, 31);
+  assert.equal(aliased.next_charge_date, "2027-01-31");
+
+  const calendar = parseSubscriptionSchedule({
+    ok: true,
+    plan: null,
+    billing_day: null,
+    next_charge_date: null,
+  });
+  assert.equal(calendar.id, null);
+  assert.equal(calendar.billing_day, null);
+  assert.equal(calendar.next_charge_date, null);
+
+  assert.equal(parseBillingDay(0), null);
+  assert.equal(parseBillingDay(32), null);
+  assert.equal(parseBillingDay(1.5), null);
+  assert.equal(parseBillingDay(1), 1);
+  assert.equal(
+    formatSubscriptionSchedule(16, "2026-12-16"),
+    "Dec 16, 2026 · Bills on the 16th",
+  );
+  assert.equal(formatSubscriptionSchedule(null, null), "Calendar month");
+  assert.equal(
+    formatSubscriptionSchedule(null, "2027-01-01"),
+    "Jan 1, 2027 · Calendar month",
+  );
+});
+
+test("subscription schedule PATCH sends both fields as null or integer 1..31", () => {
+  assert.deepEqual(
+    subscriptionScheduleBody({
+      billing_day: 16,
+      next_charge_date: "2027-01-16",
+    }),
+    { billing_day: 16, next_charge_date: "2027-01-16" },
+  );
+  assert.deepEqual(
+    subscriptionScheduleBody({ billing_day: null, next_charge_date: null }),
+    { billing_day: null, next_charge_date: null },
+  );
+  assert.deepEqual(
+    subscriptionScheduleBody({
+      billing_day: 1,
+      next_charge_date: "2026-12-01",
+    }),
+    { billing_day: 1, next_charge_date: "2026-12-01" },
+  );
+  assert.deepEqual(
+    subscriptionScheduleBody({
+      billing_day: 31,
+      next_charge_date: "2026-12-31",
+    }),
+    { billing_day: 31, next_charge_date: "2026-12-31" },
+  );
+});
+
+test("billing day and next charge date inputs validate client-side", () => {
+  assert.deepEqual(parseBillingDayInput(""), { ok: true, value: null });
+  assert.deepEqual(parseBillingDayInput("  "), { ok: true, value: null });
+  assert.deepEqual(parseBillingDayInput("1"), { ok: true, value: 1 });
+  assert.deepEqual(parseBillingDayInput("16"), { ok: true, value: 16 });
+  assert.deepEqual(parseBillingDayInput("31"), { ok: true, value: 31 });
+  assert.equal(parseBillingDayInput("0").ok, false);
+  assert.equal(parseBillingDayInput("32").ok, false);
+  assert.equal(parseBillingDayInput("16.5").ok, false);
+  assert.equal(parseBillingDayInput("abc").ok, false);
+  assert.equal(parseBillingDayInput("0").error, BILLING_DAY_RANGE_MESSAGE);
+  assert.deepEqual(parseNextChargeDateInput(""), { ok: true, value: null });
+  assert.deepEqual(parseNextChargeDateInput("2027-01-16"), {
+    ok: true,
+    value: "2027-01-16",
+  });
+  assert.equal(parseNextChargeDateInput("2027-13-40").ok, false);
+  assert.equal(parseNextChargeDateInput("January 16").ok, false);
+  assert.equal(parseNextChargeDateInput("2026-02-31").ok, false);
+});
+
+test("updateSubscriptionSchedule patches TU-api and updates ledger state", async () => {
+  const connection = { apiBase: "http://localhost:3001", adminKey: "test-key" };
+  await withFetch(async (url, init) => {
+    assert.equal(
+      String(url),
+      `http://localhost:3001${subscriptionPath("sub-sample-elena")}`,
+    );
+    assert.equal(init.method, "PATCH");
+    assert.equal(init.credentials, "include");
+    assert.equal(init.headers["x-admin-key"], "test-key");
+    assert.deepEqual(JSON.parse(init.body), {
+      billing_day: 16,
+      next_charge_date: "2026-12-16",
+    });
+    return jsonResponse(200, {
+      ok: true,
+      subscription_id: "sub-sample-elena",
+      account_id: "acct-elena",
+      participant_id: "payer-elena",
+      plan_definition_id: "plan-unlimited",
+      status: "active",
+      billing_day: 16,
+      next_charge_date: "2026-12-16",
+      automatic_billing_starts_at: "2026-12-16",
+    });
+  }, async () => {
+    const result = await updateSubscriptionSchedule(connection, "sub-sample-elena", {
+      billing_day: 16,
+      next_charge_date: "2026-12-16",
+    });
+    assert.equal(result.kind, "ok");
+    assert.equal(result.value.subscription_id, "sub-sample-elena");
+    assert.equal(result.value.billing_day, 16);
+    assert.equal(result.value.next_charge_date, "2026-12-16");
+    const patched = applyLedgerScheduleUpdate(
+      {
+        person: {
+          person_id: "payer-elena",
+          participant_id: "payer-elena",
+          full_name: "Elena Vasquez",
+          email: null,
+          cell_phone: null,
+        },
+        account: null,
+        balance_owed_cents: 15000,
+        open_charges: [],
+        invoices: [],
+        payments: [],
+        receipts: [],
+        plan_name: "Unlimited",
+        plan_price_cents: 15000,
+        subscription_id: "sub-sample-elena",
+        billing_day: null,
+        next_charge_date: null,
+      },
+      result.value,
+    );
+    assert.equal(patched.billing_day, 16);
+    assert.equal(patched.next_charge_date, "2026-12-16");
+  });
+
+  await withFetch(async (url, init) => {
+    assert.deepEqual(JSON.parse(init.body), {
+      billing_day: null,
+      next_charge_date: null,
+    });
+    return jsonResponse(200, {
+      ok: true,
+      subscription_id: "sub-sample-elena",
+      billing_day: null,
+      next_charge_date: null,
+      automatic_billing_starts_at: null,
+    });
+  }, async () => {
+    const cleared = await updateSubscriptionSchedule(
+      connection,
+      "sub-sample-elena",
+      { billing_day: null, next_charge_date: null },
+    );
+    assert.equal(cleared.kind, "ok");
+    assert.equal(cleared.value.billing_day, null);
+    assert.equal(cleared.value.next_charge_date, null);
+  });
+});
+
+test("updateSubscriptionSchedule surfaces validation and missing-subscription errors", async () => {
+  const connection = { apiBase: "http://localhost:3001", adminKey: "test-key" };
+  await withFetch(
+    async () => jsonResponse(400, { ok: false, error: "invalid_billing_day" }),
+    async () => {
+      const result = await updateSubscriptionSchedule(connection, "sub-bad", {
+        billing_day: 0,
+        next_charge_date: null,
+      });
+      assert.equal(result.kind, "error");
+      assert.match(result.error, /1–31|calendar-month/i);
+    },
+  );
+  await withFetch(
+    async () => jsonResponse(400, { ok: false, error: "invalid_next_charge_date" }),
+    async () => {
+      const result = await updateSubscriptionSchedule(connection, "sub-bad", {
+        billing_day: 16,
+        next_charge_date: "not-a-date",
+      });
+      assert.equal(result.kind, "error");
+      assert.match(result.error, /date/i);
+    },
+  );
+  await withFetch(
+    async () => jsonResponse(400, { ok: false, error: "no_updates" }),
+    async () => {
+      const result = await updateSubscriptionSchedule(connection, "sub-bad", {
+        billing_day: null,
+        next_charge_date: null,
+      });
+      assert.equal(result.kind, "error");
+      assert.match(result.error, /billing day or next charge/i);
+    },
+  );
+  await withFetch(
+    async () => jsonResponse(404, { ok: false, error: "subscription_not_found" }),
+    async () => {
+      const result = await updateSubscriptionSchedule(connection, "sub-missing", {
+        billing_day: 16,
+        next_charge_date: "2026-12-16",
+      });
+      assert.equal(result.kind, "error");
+      assert.match(result.error, /not found/i);
+    },
+  );
+});
+
+test("sample schedule save updates anniversary day and next charge date", async () => {
+  const elena = SAMPLE_PAYERS.find((row) => row.firstName === "Elena");
+  const ledger = sampleLedgerFor(elena);
+  assert.equal(ledger.subscription_id, "sub-sample-elena");
+  assert.equal(ledger.billing_day, 16);
+  assert.equal(ledger.next_charge_date, "2026-12-16");
+  const result = await sampleUpdateSubscriptionSchedule(ledger, ledger.subscription_id, {
+    billing_day: null,
+    next_charge_date: "2027-01-01",
+  });
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.billing_day, null);
+  assert.equal(result.value.next_charge_date, "2027-01-01");
+  const patched = applyLedgerScheduleUpdate(ledger, result.value);
+  assert.equal(patched.billing_day, null);
+  assert.equal(patched.next_charge_date, "2027-01-01");
+});
+
 test("charge result screens and detail pane keep issued distinct from sent", () => {
   const dir = dirname(fileURLToPath(import.meta.url));
   const phone = readFileSync(join(dir, "../src/components/billing/PhoneFlow.tsx"), "utf8");
@@ -587,6 +847,11 @@ test("charge result screens and detail pane keep issued distinct from sent", () 
   assert.equal(/status = "SENT"/.test(result), false);
   assert.match(detail, /Mark sent/);
   assert.match(detail, /formatInvoiceSentAt/);
+  assert.match(detail, /NEXT CHARGE/);
+  assert.match(detail, /Billing day \(1–31\)/);
+  assert.match(detail, /Next charge date/);
+  assert.match(detail, /noValidate/);
+  assert.match(detail, /updateSubscriptionSchedule/);
   assert.match(status, /ISSUED/);
   assert.match(helpers, /return "issued"/);
   assert.match(helpers, /return "sent"/);

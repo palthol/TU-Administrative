@@ -5,12 +5,18 @@ import {
   paymentMethodLabel,
 } from "../../lib/billing-docs/format.ts";
 import {
+  formatSubscriptionSchedule,
   markInvoiceSent,
+  parseBillingDayInput,
+  parseNextChargeDateInput,
   resultMessage,
+  updateSubscriptionSchedule,
   type BillingResult,
   type Connection,
   type LedgerInvoice,
   type PersonLedger,
+  type SubscriptionSchedule,
+  type UpdatedSubscriptionSchedule,
 } from "../../lib/billing-ledger.ts";
 import { HairRule } from "./atlas-ui.tsx";
 import {
@@ -117,6 +123,202 @@ function mergeInvoiceRows(
   return invoices.map((row) => overrides[row.id] ?? row);
 }
 
+function scheduleFromLedger(ledger: PersonLedger | null): SubscriptionSchedule {
+  return {
+    id: ledger?.subscription_id ?? null,
+    billing_day: ledger?.billing_day ?? null,
+    next_charge_date: ledger?.next_charge_date ?? null,
+  };
+}
+
+function billingDayDraft(value: number | null): string {
+  return value == null ? "" : String(value);
+}
+
+function nextChargeDraft(value: string | null): string {
+  return value ?? "";
+}
+
+function ScheduleEditor({
+  schedule,
+  connection,
+  onUpdated,
+  onUpdateSchedule,
+}: {
+  schedule: SubscriptionSchedule;
+  connection: Connection | null;
+  onUpdated?: (schedule: UpdatedSubscriptionSchedule) => void;
+  onUpdateSchedule?: (
+    subscriptionId: string,
+    input: { billing_day: number | null; next_charge_date: string | null },
+  ) => Promise<BillingResult<UpdatedSubscriptionSchedule>>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [billingDayRaw, setBillingDayRaw] = useState(
+    billingDayDraft(schedule.billing_day),
+  );
+  const [nextChargeRaw, setNextChargeRaw] = useState(
+    nextChargeDraft(schedule.next_charge_date),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function openEditor() {
+    setBillingDayRaw(billingDayDraft(schedule.billing_day));
+    setNextChargeRaw(nextChargeDraft(schedule.next_charge_date));
+    setError(null);
+    setEditing(true);
+  }
+
+  function cancel() {
+    if (saving) return;
+    setEditing(false);
+    setError(null);
+    setBillingDayRaw(billingDayDraft(schedule.billing_day));
+    setNextChargeRaw(nextChargeDraft(schedule.next_charge_date));
+  }
+
+  async function save() {
+    if (!schedule.id || saving) return;
+    const day = parseBillingDayInput(billingDayRaw);
+    if (!day.ok) {
+      setError(day.error);
+      return;
+    }
+    const next = parseNextChargeDateInput(nextChargeRaw);
+    if (!next.ok) {
+      setError(next.error);
+      return;
+    }
+    const run =
+      onUpdateSchedule ??
+      (connection
+        ? (
+            id: string,
+            input: {
+              billing_day: number | null;
+              next_charge_date: string | null;
+            },
+          ) => updateSubscriptionSchedule(connection, id, input)
+        : null);
+    if (!run) {
+      setError("Unable to save this billing schedule.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    const result = await run(schedule.id, {
+      billing_day: day.value,
+      next_charge_date: next.value,
+    });
+    setSaving(false);
+    if (result.kind !== "ok") {
+      setError(resultMessage(result, "Unable to save this billing schedule."));
+      return;
+    }
+    onUpdated?.(result.value);
+    setEditing(false);
+  }
+
+  const canEdit = Boolean(schedule.id && (connection || onUpdateSchedule));
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <div className="min-w-0 flex-1">
+          <p className="font-atlas-mono text-[11px] tracking-[0.14em] text-stone">
+            NEXT CHARGE
+          </p>
+          <p className="mt-1 font-atlas text-[15px] text-bone">
+            {formatSubscriptionSchedule(
+              schedule.billing_day,
+              schedule.next_charge_date,
+            )}
+          </p>
+        </div>
+        {canEdit && !editing ? (
+          <button
+            type="button"
+            className="border-b border-hair font-atlas-mono text-[11px] tracking-[0.12em] text-bone hover:border-gold"
+            onClick={openEditor}
+          >
+            Edit
+          </button>
+        ) : null}
+      </div>
+      {editing ? (
+        <form
+          className="mt-4 grid max-w-sm gap-4"
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void save();
+          }}
+        >
+          <label className="grid gap-1" htmlFor="billing-day">
+            <span className="font-atlas-mono text-[11px] tracking-[0.14em] text-stone">
+              Billing day (1–31)
+            </span>
+            <input
+              id="billing-day"
+              type="number"
+              min={1}
+              max={31}
+              inputMode="numeric"
+              placeholder="Calendar month"
+              value={billingDayRaw}
+              disabled={saving}
+              className="w-full border-b border-hair bg-transparent py-2 font-atlas-mono text-sm text-bone caret-gold outline-none disabled:opacity-50"
+              onChange={(event) => {
+                setBillingDayRaw(event.target.value);
+                setError(null);
+              }}
+            />
+          </label>
+          <label className="grid gap-1" htmlFor="next-charge-date">
+            <span className="font-atlas-mono text-[11px] tracking-[0.14em] text-stone">
+              Next charge date
+            </span>
+            <input
+              id="next-charge-date"
+              type="date"
+              value={nextChargeRaw}
+              disabled={saving}
+              className="w-full border-b border-hair bg-transparent py-2 font-atlas-mono text-sm text-bone caret-gold outline-none disabled:opacity-50"
+              onChange={(event) => {
+                setNextChargeRaw(event.target.value);
+                setError(null);
+              }}
+            />
+          </label>
+          <div className="flex flex-wrap gap-3">
+            <button
+              type="submit"
+              className="border-b border-hair font-atlas-mono text-[11px] tracking-[0.12em] text-bone hover:border-gold disabled:cursor-wait disabled:opacity-50"
+              disabled={saving || !canEdit}
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+            <button
+              type="button"
+              className="border-b border-hair font-atlas-mono text-[11px] tracking-[0.12em] text-stone hover:border-gold hover:text-bone disabled:cursor-wait disabled:opacity-50"
+              disabled={saving}
+              onClick={cancel}
+            >
+              Cancel
+            </button>
+          </div>
+          {error ? (
+            <p role="alert" className="font-atlas text-sm text-bone">
+              {error}
+            </p>
+          ) : null}
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
 export function PersonDetail({
   person,
   ledger,
@@ -128,6 +330,8 @@ export function PersonDetail({
   onOpenReceipt,
   onInvoiceUpdated,
   onMarkSent,
+  onScheduleUpdated,
+  onUpdateSchedule,
 }: {
   person: PayerPerson;
   ledger: PersonLedger | null;
@@ -139,11 +343,18 @@ export function PersonDetail({
   onOpenReceipt: (paymentId: string) => void;
   onInvoiceUpdated?: (invoice: LedgerInvoice) => void;
   onMarkSent?: (invoiceId: string) => Promise<BillingResult<LedgerInvoice>>;
+  onScheduleUpdated?: (schedule: UpdatedSubscriptionSchedule) => void;
+  onUpdateSchedule?: (
+    subscriptionId: string,
+    input: { billing_day: number | null; next_charge_date: string | null },
+  ) => Promise<BillingResult<UpdatedSubscriptionSchedule>>;
 }) {
   const reduced = useReducedMotion();
   const [invoiceOverrides, setInvoiceOverrides] = useState<
     Record<string, LedgerInvoice>
   >({});
+  const [scheduleOverride, setScheduleOverride] =
+    useState<SubscriptionSchedule | null>(null);
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [markError, setMarkError] = useState<{
     id: string;
@@ -152,6 +363,7 @@ export function PersonDetail({
 
   useEffect(() => {
     setInvoiceOverrides({});
+    setScheduleOverride(null);
     setMarkingId(null);
     setMarkError(null);
   }, [person.id]);
@@ -166,6 +378,7 @@ export function PersonDetail({
   const last = latestPayment(ledger);
   const upcoming = nextInvoice(invoices);
   const memberCode = payerInitials(person);
+  const schedule = scheduleOverride ?? scheduleFromLedger(ledger);
 
   async function markSent(invoiceId: string) {
     const run =
@@ -256,6 +469,26 @@ export function PersonDetail({
             }
             delay={0.12}
           />
+          <motion.div
+            initial={reduced ? false : { y: 6, opacity: 0, filter: "blur(4px)" }}
+            animate={{ y: 0, opacity: 1, filter: "blur(0px)" }}
+            transition={motionOrReduced(reduced, { ...fade, delay: 0.15 })}
+          >
+            <ScheduleEditor
+              key={schedule.id ?? "none"}
+              schedule={schedule}
+              connection={connection}
+              onUpdateSchedule={onUpdateSchedule}
+              onUpdated={(updated) => {
+                setScheduleOverride({
+                  id: updated.subscription_id,
+                  billing_day: updated.billing_day,
+                  next_charge_date: updated.next_charge_date,
+                });
+                onScheduleUpdated?.(updated);
+              }}
+            />
+          </motion.div>
           <Meta
             label="NEXT INVOICE"
             value={nextInvoiceValue(upcoming)}
@@ -442,6 +675,8 @@ export function DetailPane({
   onOpenReceipt,
   onInvoiceUpdated,
   onMarkSent,
+  onScheduleUpdated,
+  onUpdateSchedule,
 }: {
   person: PayerPerson | null;
   ledger: PersonLedger | null;
@@ -453,6 +688,11 @@ export function DetailPane({
   onOpenReceipt: (paymentId: string) => void;
   onInvoiceUpdated?: (invoice: LedgerInvoice) => void;
   onMarkSent?: (invoiceId: string) => Promise<BillingResult<LedgerInvoice>>;
+  onScheduleUpdated?: (schedule: UpdatedSubscriptionSchedule) => void;
+  onUpdateSchedule?: (
+    subscriptionId: string,
+    input: { billing_day: number | null; next_charge_date: string | null },
+  ) => Promise<BillingResult<UpdatedSubscriptionSchedule>>;
 }) {
   const reduced = useReducedMotion();
   return (
@@ -481,6 +721,8 @@ export function DetailPane({
             onOpenReceipt={onOpenReceipt}
             onInvoiceUpdated={onInvoiceUpdated}
             onMarkSent={onMarkSent}
+            onScheduleUpdated={onScheduleUpdated}
+            onUpdateSchedule={onUpdateSchedule}
           />
         </motion.div>
       ) : (

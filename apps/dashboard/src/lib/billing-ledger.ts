@@ -1,4 +1,5 @@
 import { adminFetch } from "./admin-api.ts";
+import { formatBillingDate } from "./billing-docs/format.ts";
 import { hasFromLoginFlag, redirectToLogin } from "./login-url.ts";
 import {
   API_UNAVAILABLE_MESSAGE,
@@ -19,6 +20,13 @@ export const BILLING_LEDGER_PAYMENTS_PATH = "/api/admin/billing/ledger/payments"
 export const BILLING_INVOICES_PATH = "/api/admin/billing/invoices";
 export const BILLING_CURRENT_PLAN_PATH =
   "/api/admin/billing/subscriptions/current";
+export const BILLING_SUBSCRIPTIONS_PATH =
+  "/api/admin/billing/subscriptions";
+
+export const BILLING_DAY_RANGE_MESSAGE =
+  "Billing day must be 1–31, or blank for calendar-month billing.";
+export const NEXT_CHARGE_DATE_MESSAGE =
+  "Next charge date must be a valid YYYY-MM-DD date.";
 
 export type Connection = { apiBase: string; adminKey: string };
 
@@ -113,6 +121,31 @@ export type PersonLedger = {
   receipts: LedgerReceipt[];
   plan_name: string | null;
   plan_price_cents: number | null;
+  subscription_id: string | null;
+  billing_day: number | null;
+  next_charge_date: string | null;
+};
+
+export type SubscriptionSchedule = {
+  id: string | null;
+  billing_day: number | null;
+  next_charge_date: string | null;
+};
+
+export type SubscriptionSchedulePatch = {
+  billing_day: number | null;
+  next_charge_date: string | null;
+};
+
+export type UpdatedSubscriptionSchedule = {
+  subscription_id: string;
+  account_id: string | null;
+  participant_id: string | null;
+  plan_definition_id: string | null;
+  status: string | null;
+  billing_day: number | null;
+  next_charge_date: string | null;
+  automatic_billing_starts_at: string | null;
 };
 
 export type RecordedPayment = {
@@ -181,6 +214,114 @@ function asInteger(value: unknown): number | null {
   return null;
 }
 
+export function isValidIsoCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const utc = new Date(Date.UTC(year, month - 1, day));
+  return (
+    utc.getUTCFullYear() === year &&
+    utc.getUTCMonth() === month - 1 &&
+    utc.getUTCDate() === day
+  );
+}
+
+export function parseBillingDay(value: unknown): number | null {
+  const day = asInteger(value);
+  if (day == null || day < 1 || day > 31) return null;
+  return day;
+}
+
+export function parseIsoCalendarDate(value: unknown): string | null {
+  const text = asString(value);
+  if (!text) return null;
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(text);
+  if (!match || !isValidIsoCalendarDate(match[1])) return null;
+  return match[1];
+}
+
+export function parseBillingDayInput(
+  raw: string,
+): { ok: true; value: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^-?\d+$/.test(trimmed)) {
+    return { ok: false, error: BILLING_DAY_RANGE_MESSAGE };
+  }
+  const day = Number(trimmed);
+  if (day < 1 || day > 31) {
+    return { ok: false, error: BILLING_DAY_RANGE_MESSAGE };
+  }
+  return { ok: true, value: day };
+}
+
+export function parseNextChargeDateInput(
+  raw: string,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!isValidIsoCalendarDate(trimmed)) {
+    return { ok: false, error: NEXT_CHARGE_DATE_MESSAGE };
+  }
+  return { ok: true, value: trimmed };
+}
+
+export function parseSubscriptionSchedule(raw: unknown): SubscriptionSchedule {
+  const payload = asRecord(raw);
+  if (!payload) {
+    return { id: null, billing_day: null, next_charge_date: null };
+  }
+  const nested = asRecord(payload.subscription);
+  return {
+    id:
+      asString(payload.id) ||
+      asString(payload.subscription_id) ||
+      asString(nested?.id) ||
+      asString(nested?.subscription_id),
+    billing_day:
+      parseBillingDay(payload.billing_day) ??
+      parseBillingDay(nested?.billing_day),
+    next_charge_date:
+      parseIsoCalendarDate(payload.next_charge_date) ??
+      parseIsoCalendarDate(nested?.next_charge_date),
+  };
+}
+
+export function subscriptionScheduleBody(
+  input: SubscriptionSchedulePatch,
+): SubscriptionSchedulePatch {
+  return {
+    billing_day: input.billing_day,
+    next_charge_date: input.next_charge_date,
+  };
+}
+
+export function ordinalDay(day: number): string {
+  const teen = day % 100;
+  if (teen >= 11 && teen <= 13) return `${day}th`;
+  switch (day % 10) {
+    case 1:
+      return `${day}st`;
+    case 2:
+      return `${day}nd`;
+    case 3:
+      return `${day}rd`;
+    default:
+      return `${day}th`;
+  }
+}
+
+export function formatSubscriptionSchedule(
+  billingDay: number | null,
+  nextChargeDate: string | null,
+): string {
+  const cadence =
+    billingDay == null
+      ? "Calendar month"
+      : `Bills on the ${ordinalDay(billingDay)}`;
+  const next = nextChargeDate ? formatBillingDate(nextChargeDate) : "";
+  return next ? `${next} · ${cadence}` : cadence;
+}
+
 function peoplePath(offset: number, limit = 100): string {
   const params = new URLSearchParams({
     limit: String(limit),
@@ -199,6 +340,10 @@ function invoicePath(invoiceId: string): string {
 
 export function invoiceMarkSentPath(invoiceId: string): string {
   return `${invoicePath(invoiceId)}/mark-sent`;
+}
+
+export function subscriptionPath(subscriptionId: string): string {
+  return `${BILLING_SUBSCRIPTIONS_PATH}/${encodeURIComponent(subscriptionId)}`;
 }
 
 function noteUnauthorized(adminKey: string): string {
@@ -234,8 +379,26 @@ function classifyFailure(
   if (status === 400 && errorKey === "invalid_sent_at") {
     return { kind: "error", error: "That send date is not valid." };
   }
+  if (status === 400 && errorKey === "invalid_billing_day") {
+    return { kind: "error", error: BILLING_DAY_RANGE_MESSAGE };
+  }
+  if (status === 400 && errorKey === "invalid_next_charge_date") {
+    return { kind: "error", error: NEXT_CHARGE_DATE_MESSAGE };
+  }
+  if (status === 400 && errorKey === "no_updates") {
+    return {
+      kind: "error",
+      error: "Enter a billing day or next charge date to save.",
+    };
+  }
+  if (status === 400 && errorKey === "invalid_subscription_id") {
+    return { kind: "error", error: "That subscription could not be updated." };
+  }
   if (status === 404 && errorKey === "invoice_not_found") {
     return { kind: "error", error: "Invoice not found." };
+  }
+  if (status === 404 && errorKey === "subscription_not_found") {
+    return { kind: "error", error: "Subscription not found." };
   }
   if (status === 0 || status === 404 || status === 501 || status === 503) {
     return { kind: "unavailable" };
@@ -496,6 +659,9 @@ export function parsePersonLedger(raw: unknown): PersonLedger | null {
     receipts,
     plan_name: null,
     plan_price_cents: null,
+    subscription_id: null,
+    billing_day: null,
+    next_charge_date: null,
   };
 }
 
@@ -543,7 +709,13 @@ export async function fetchPersonLedger(
     },
   );
   if (ledger.kind !== "ok") return ledger;
-  const plan = await billingFetch<{ name: string | null; price_cents: number | null }>(
+  const plan = await billingFetch<{
+    name: string | null;
+    price_cents: number | null;
+    subscription_id: string | null;
+    billing_day: number | null;
+    next_charge_date: string | null;
+  }>(
     connection,
     `${BILLING_CURRENT_PLAN_PATH}?participant_id=${encodeURIComponent(personId)}`,
     {
@@ -552,10 +724,13 @@ export async function fetchPersonLedger(
       map: (data) => {
         const payload = asRecord(data);
         const planRow = asRecord(payload?.plan);
-        if (!planRow) return { name: null, price_cents: null };
+        const schedule = parseSubscriptionSchedule(payload);
         return {
-          name: asString(planRow.name),
-          price_cents: asInteger(planRow.price_cents),
+          name: planRow ? asString(planRow.name) : null,
+          price_cents: planRow ? asInteger(planRow.price_cents) : null,
+          subscription_id: schedule.id,
+          billing_day: schedule.billing_day,
+          next_charge_date: schedule.next_charge_date,
         };
       },
     },
@@ -567,6 +742,9 @@ export async function fetchPersonLedger(
         ...ledger.value,
         plan_name: plan.value.name,
         plan_price_cents: plan.value.price_cents,
+        subscription_id: plan.value.subscription_id,
+        billing_day: plan.value.billing_day,
+        next_charge_date: plan.value.next_charge_date,
       },
     };
   }
@@ -777,6 +955,57 @@ export async function markInvoiceSent(
       const payload = asRecord(data);
       return parseLedgerInvoice(payload?.invoice) ?? parseLedgerInvoice(payload);
     },
+  });
+}
+
+export function parseUpdatedSubscriptionSchedule(
+  raw: unknown,
+): UpdatedSubscriptionSchedule | null {
+  const payload = asRecord(raw);
+  if (!payload) return null;
+  const subscriptionId =
+    asString(payload.subscription_id) || asString(payload.id);
+  if (!subscriptionId) return null;
+  return {
+    subscription_id: subscriptionId,
+    account_id: asString(payload.account_id),
+    participant_id: asString(payload.participant_id),
+    plan_definition_id: asString(payload.plan_definition_id),
+    status: asString(payload.status),
+    billing_day: parseBillingDay(payload.billing_day),
+    next_charge_date: parseIsoCalendarDate(payload.next_charge_date),
+    automatic_billing_starts_at: asString(payload.automatic_billing_starts_at),
+  };
+}
+
+export function applyLedgerScheduleUpdate(
+  ledger: PersonLedger,
+  schedule: {
+    subscription_id?: string | null;
+    billing_day: number | null;
+    next_charge_date: string | null;
+  },
+): PersonLedger {
+  return {
+    ...ledger,
+    subscription_id: schedule.subscription_id ?? ledger.subscription_id,
+    billing_day: schedule.billing_day,
+    next_charge_date: schedule.next_charge_date,
+  };
+}
+
+export async function updateSubscriptionSchedule(
+  connection: Connection,
+  subscriptionId: string,
+  input: SubscriptionSchedulePatch,
+  signal?: AbortSignal,
+): Promise<BillingResult<UpdatedSubscriptionSchedule>> {
+  return billingFetch(connection, subscriptionPath(subscriptionId), {
+    method: "PATCH",
+    json: subscriptionScheduleBody(input),
+    signal,
+    incomplete: "The billing schedule was saved, but the response was incomplete.",
+    map: parseUpdatedSubscriptionSchedule,
   });
 }
 

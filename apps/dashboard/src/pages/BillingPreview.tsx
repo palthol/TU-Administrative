@@ -11,6 +11,7 @@ import {
 import {
   sampleLedgerFor,
   sampleMarkInvoiceSent,
+  sampleUpdateSubscriptionSchedule,
 } from "@/components/billing/sample-payers.ts";
 import { PhoneFlow } from "@/components/billing/PhoneFlow.tsx";
 import { BillingDesktop } from "@/components/billing/BillingDesktop.tsx";
@@ -88,6 +89,16 @@ export default function BillingPreviewPage() {
               return { kind: "error", error: "Invoice not found." };
             }
             return sampleMarkInvoiceSent(sampleLedgerFor(selected), invoiceId);
+          }}
+          onUpdateSchedule={async (subscriptionId, input) => {
+            if (!selected) {
+              return { kind: "error", error: "Subscription not found." };
+            }
+            return sampleUpdateSubscriptionSchedule(
+              sampleLedgerFor(selected),
+              subscriptionId,
+              input,
+            );
           }}
         />
       ) : (
