@@ -4,11 +4,13 @@ import { printBillingDocument } from "../../lib/billing-docs/print.ts";
 import { ReceiptDocument } from "../../lib/billing-docs/ReceiptDocument.tsx";
 import type { PaymentMethod, Receipt } from "../../lib/billing-docs/types.ts";
 import {
+  applyLedgerInvoiceUpdate,
   fetchPersonLedger,
   listBillingPeople,
   resultMessage,
   unavailableMessage,
   type Connection,
+  type LedgerInvoice,
   type PersonLedger,
 } from "../../lib/billing-ledger.ts";
 import type { Account, Staff } from "../../lib/operator.ts";
@@ -260,6 +262,11 @@ export function BillingPage({
           void loadPeople();
         }}
         onOpenReceipt={(paymentId) => void openReceipt(paymentId)}
+        onInvoiceUpdated={(invoice: LedgerInvoice) => {
+          setLedger((current) =>
+            current ? applyLedgerInvoiceUpdate(current, invoice) : current,
+          );
+        }}
       />
     ) : (
       <div className="h-[min(844px,calc(100dvh-8rem))] min-h-[640px]">

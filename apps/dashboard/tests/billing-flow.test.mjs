@@ -12,6 +12,13 @@ import {
   parseAmountCents,
 } from "../src/components/billing/amount-input.ts";
 import {
+  atlasInvoiceStatus,
+  formatInvoiceSentAt,
+  invoiceStatusLabel,
+  isOpenAtlasInvoice,
+} from "../src/components/billing/invoice-status.ts";
+import {
+  buildInvoiceDocument,
   choosePath,
   defaultChargeDueAt,
   finalizeAmountRaw,
@@ -22,13 +29,17 @@ import {
   stepAfterWho,
 } from "../src/components/billing/flow-logic.ts";
 import {
+  applyLedgerInvoiceUpdate,
   createChargeBody,
   createInvoiceBody,
+  invoiceMarkSentPath,
+  markInvoiceSent,
+  parseLedgerInvoice,
   parseLedgerPersonRow,
+  parsePersonLedger,
   payerFromLedgerRow,
   recordPaymentBody,
 } from "../src/lib/billing-ledger.ts";
-import { sampleBillingSubmitters } from "../src/components/billing/sample-payers.ts";
 import {
   BILLING_ACCOUNT_PLACEHOLDER_REASON,
   createPayerAccount,
@@ -49,6 +60,9 @@ import {
 import {
   SAMPLE_PAYERS,
   SAMPLE_RECENT_PAYER_IDS,
+  sampleBillingSubmitters,
+  sampleLedgerFor,
+  sampleMarkInvoiceSent,
 } from "../src/components/billing/sample-payers.ts";
 
 const connection = { apiBase: "http://localhost:3001", adminKey: "test-key" };
@@ -361,4 +375,219 @@ test("preview route is registered and billing components live under src/componen
   assert.match(preview, /BillingDesktop/);
   assert.match(preview, /SAMPLE_PAYERS/);
   assert.match(preview, /sampleBillingSubmitters/);
+});
+
+test("issued invoices stay ISSUED and are never labeled SENT", () => {
+  assert.equal(atlasInvoiceStatus("issued"), "issued");
+  assert.equal(atlasInvoiceStatus("ISSUED"), "issued");
+  assert.equal(atlasInvoiceStatus("draft"), "issued");
+  assert.equal(atlasInvoiceStatus("sent"), "sent");
+  assert.equal(atlasInvoiceStatus("paid"), "paid");
+  assert.equal(atlasInvoiceStatus("void"), "void");
+  assert.equal(invoiceStatusLabel("issued"), "ISSUED");
+  assert.equal(invoiceStatusLabel("sent"), "SENT");
+  assert.equal(invoiceStatusLabel("paid"), "PAID");
+  assert.equal(invoiceStatusLabel("void"), "VOID");
+  assert.equal(isOpenAtlasInvoice("issued"), true);
+  assert.equal(isOpenAtlasInvoice("sent"), true);
+  assert.equal(isOpenAtlasInvoice("paid"), false);
+  const built = buildInvoiceDocument({
+    invoiceId: "inv-sample-new",
+    invoiceNumber: "INV-0099",
+    issuedAt: "2026-12-12",
+    dueAt: "2026-12-26",
+    totalCents: 4500,
+    personName: "Alex Rivera",
+  });
+  assert.equal(built.status, "issued");
+  assert.equal(invoiceStatusLabel(built.status), "ISSUED");
+});
+
+test("sent_at parses as ISO or null and formats as Sent Mon D", () => {
+  const withSent = parseLedgerInvoice({
+    id: "inv-sample-sent",
+    invoice_number: "INV-0007",
+    issued_at: "2026-12-01",
+    sent_at: "2026-12-12T15:00:00.000Z",
+    due_at: "2026-12-15",
+    status: "sent",
+    total_cents: 15000,
+    charge_ids: ["chg-1"],
+  });
+  const issued = parseLedgerInvoice({
+    invoice_id: "inv-sample-issued",
+    invoice_number: "INV-0008",
+    issued_at: "2026-12-01",
+    sent_at: null,
+    due_at: "2026-12-15",
+    status: "issued",
+    total_cents: 15000,
+    charge_ids: [],
+  });
+  assert.equal(withSent.sent_at, "2026-12-12T15:00:00.000Z");
+  assert.equal(withSent.status, "sent");
+  assert.equal(issued.sent_at, null);
+  assert.equal(issued.status, "issued");
+  assert.equal(formatInvoiceSentAt(withSent.sent_at), "Sent Dec 12");
+  assert.equal(formatInvoiceSentAt(null), null);
+  assert.equal(formatInvoiceSentAt("2026-12-12"), "Sent Dec 12");
+
+  const ledger = parsePersonLedger({
+    person: {
+      person_id: "payer-elena",
+      participant_id: "payer-elena",
+      full_name: "Elena Vasquez",
+    },
+    balance_owed_cents: 15000,
+    invoices: [
+      {
+        id: "inv-sample-issued",
+        invoice_number: "INV-0008",
+        issued_at: "2026-12-01",
+        sent_at: null,
+        status: "issued",
+        total_cents: 15000,
+        charge_ids: [],
+      },
+    ],
+    open_charges: [],
+    payments: [],
+    receipts: [],
+  });
+  assert.equal(ledger.invoices[0].sent_at, null);
+  assert.equal(ledger.invoices[0].status, "issued");
+});
+
+test("markInvoiceSent posts the TU-api mark-sent path and patches ledger state", async () => {
+  const connection = { apiBase: "http://localhost:3001", adminKey: "test-key" };
+  const sentAt = "2026-12-12T16:00:00.000Z";
+  await withFetch(async (url, init) => {
+    assert.equal(
+      String(url),
+      `http://localhost:3001${invoiceMarkSentPath("inv-sample-8")}`,
+    );
+    assert.equal(init.method, "POST");
+    assert.equal(init.credentials, "include");
+    assert.equal(init.headers["x-admin-key"], "test-key");
+    assert.deepEqual(JSON.parse(init.body), {});
+    return jsonResponse(200, {
+      ok: true,
+      invoice: {
+        id: "inv-sample-8",
+        invoice_number: "INV-0008",
+        status: "sent",
+        sent_at: sentAt,
+        issued_at: "2026-12-01",
+        due_at: "2026-12-15",
+        total_cents: 15000,
+        charge_ids: ["chg-sample-elena"],
+      },
+    });
+  }, async () => {
+    const result = await markInvoiceSent(connection, "inv-sample-8");
+    assert.equal(result.kind, "ok");
+    assert.equal(result.value.status, "sent");
+    assert.equal(result.value.sent_at, sentAt);
+    const patched = applyLedgerInvoiceUpdate(
+      {
+        person: {
+          person_id: "payer-elena",
+          participant_id: "payer-elena",
+          full_name: "Elena Vasquez",
+          email: null,
+          cell_phone: null,
+        },
+        account: null,
+        balance_owed_cents: 15000,
+        open_charges: [],
+        invoices: [
+          {
+            id: "inv-sample-8",
+            invoice_number: "INV-0008",
+            account_id: "acct-elena",
+            participant_id: "payer-elena",
+            issued_at: "2026-12-01",
+            sent_at: null,
+            due_at: "2026-12-15",
+            status: "issued",
+            total_cents: 15000,
+            notes: "Unlimited",
+            charge_ids: ["chg-sample-elena"],
+          },
+        ],
+        payments: [],
+        receipts: [],
+        plan_name: "Unlimited",
+        plan_price_cents: 15000,
+      },
+      result.value,
+    );
+    assert.equal(patched.invoices[0].status, "sent");
+    assert.equal(patched.invoices[0].sent_at, sentAt);
+    assert.equal(invoiceStatusLabel(patched.invoices[0].status), "SENT");
+    assert.equal(formatInvoiceSentAt(patched.invoices[0].sent_at), "Sent Dec 12");
+  });
+});
+
+test("markInvoiceSent surfaces void, missing, and invalid sent_at errors", async () => {
+  const connection = { apiBase: "http://localhost:3001", adminKey: "test-key" };
+  await withFetch(
+    async () => jsonResponse(409, { ok: false, error: "invoice_already_void" }),
+    async () => {
+      const result = await markInvoiceSent(connection, "inv-void");
+      assert.equal(result.kind, "error");
+      assert.match(result.error, /void/i);
+    },
+  );
+  await withFetch(
+    async () => jsonResponse(404, { ok: false, error: "invoice_not_found" }),
+    async () => {
+      const result = await markInvoiceSent(connection, "inv-missing");
+      assert.equal(result.kind, "error");
+      assert.match(result.error, /not found/i);
+    },
+  );
+  await withFetch(
+    async () => jsonResponse(400, { ok: false, error: "invalid_sent_at" }),
+    async () => {
+      const result = await markInvoiceSent(connection, "inv-bad", "not-a-date");
+      assert.equal(result.kind, "error");
+      assert.match(result.error, /send date/i);
+    },
+  );
+});
+
+test("sample mark-sent flips an issued desk invoice to sent with sent_at", async () => {
+  const elena = SAMPLE_PAYERS.find((row) => row.firstName === "Elena");
+  const ledger = sampleLedgerFor(elena);
+  const issued = ledger.invoices.find((row) => row.status === "issued");
+  assert.ok(issued);
+  const result = await sampleMarkInvoiceSent(ledger, issued.id);
+  assert.equal(result.kind, "ok");
+  assert.equal(result.value.status, "sent");
+  assert.equal(formatInvoiceSentAt(result.value.sent_at), "Sent Dec 12");
+  const patched = applyLedgerInvoiceUpdate(ledger, result.value);
+  assert.equal(
+    patched.invoices.find((row) => row.id === issued.id).status,
+    "sent",
+  );
+});
+
+test("charge result screens and detail pane keep issued distinct from sent", () => {
+  const dir = dirname(fileURLToPath(import.meta.url));
+  const phone = readFileSync(join(dir, "../src/components/billing/PhoneFlow.tsx"), "utf8");
+  const result = readFileSync(join(dir, "../src/components/billing/BillingResult.tsx"), "utf8");
+  const detail = readFileSync(join(dir, "../src/components/billing/DetailPane.tsx"), "utf8");
+  const status = readFileSync(join(dir, "../src/components/billing/InvoiceStatus.tsx"), "utf8");
+  const helpers = readFileSync(join(dir, "../src/components/billing/invoice-status.ts"), "utf8");
+  assert.match(phone, /invoiceStatusLabel\(invoice\.status\)/);
+  assert.equal(phone.includes('status: "sent"'), false);
+  assert.equal(phone.includes('status="SENT"'), false);
+  assert.match(result, /invoiceStatusLabel/);
+  assert.equal(/status = "SENT"/.test(result), false);
+  assert.match(detail, /Mark sent/);
+  assert.match(detail, /formatInvoiceSentAt/);
+  assert.match(status, /ISSUED/);
+  assert.match(helpers, /return "issued"/);
+  assert.match(helpers, /return "sent"/);
 });

@@ -1,14 +1,27 @@
+import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
   formatBillingDate,
   paymentMethodLabel,
 } from "../../lib/billing-docs/format.ts";
-import type { PersonLedger } from "../../lib/billing-ledger.ts";
+import {
+  markInvoiceSent,
+  resultMessage,
+  type BillingResult,
+  type Connection,
+  type LedgerInvoice,
+  type PersonLedger,
+} from "../../lib/billing-ledger.ts";
 import { HairRule } from "./atlas-ui.tsx";
 import {
   formatUsdListMoney,
 } from "./flow-logic.ts";
-import { InvoiceStatus, atlasInvoiceStatus } from "./InvoiceStatus.tsx";
+import { InvoiceStatus } from "./InvoiceStatus.tsx";
+import {
+  atlasInvoiceStatus,
+  formatInvoiceSentAt,
+  isOpenAtlasInvoice,
+} from "./invoice-status.ts";
 import { fade, motionOrReduced, paneIn, paneOut } from "./motion.ts";
 import { payerDisplayName, payerInitials, type PayerPerson } from "./payer-search.ts";
 
@@ -77,10 +90,9 @@ function latestPayment(ledger: PersonLedger | null) {
   )[0];
 }
 
-function nextInvoice(ledger: PersonLedger | null) {
-  if (!ledger?.invoices.length) return null;
-  const open = ledger.invoices.filter(
-    (row) => atlasInvoiceStatus(row.status) === "sent",
+function nextInvoice(invoices: LedgerInvoice[]) {
+  const open = invoices.filter((row) =>
+    isOpenAtlasInvoice(atlasInvoiceStatus(row.status)),
   );
   if (!open.length) return null;
   return [...open].sort((a, b) =>
@@ -88,30 +100,95 @@ function nextInvoice(ledger: PersonLedger | null) {
   )[0];
 }
 
+function nextInvoiceValue(invoice: LedgerInvoice | null): string {
+  if (!invoice) return "None scheduled";
+  const due = invoice.due_at ? formatBillingDate(invoice.due_at) : "";
+  const sent = formatInvoiceSentAt(invoice.sent_at);
+  if (due && sent) return `${due} · ${sent}`;
+  if (due) return due;
+  if (sent) return sent;
+  return "None scheduled";
+}
+
+function mergeInvoiceRows(
+  invoices: LedgerInvoice[],
+  overrides: Record<string, LedgerInvoice>,
+): LedgerInvoice[] {
+  return invoices.map((row) => overrides[row.id] ?? row);
+}
+
 export function PersonDetail({
   person,
   ledger,
   loading,
   error,
+  connection = null,
   onNewCharge,
   onRecordPayment,
   onOpenReceipt,
+  onInvoiceUpdated,
+  onMarkSent,
 }: {
   person: PayerPerson;
   ledger: PersonLedger | null;
   loading: boolean;
   error: string | null;
+  connection?: Connection | null;
   onNewCharge: () => void;
   onRecordPayment: () => void;
   onOpenReceipt: (paymentId: string) => void;
+  onInvoiceUpdated?: (invoice: LedgerInvoice) => void;
+  onMarkSent?: (invoiceId: string) => Promise<BillingResult<LedgerInvoice>>;
 }) {
   const reduced = useReducedMotion();
+  const [invoiceOverrides, setInvoiceOverrides] = useState<
+    Record<string, LedgerInvoice>
+  >({});
+  const [markingId, setMarkingId] = useState<string | null>(null);
+  const [markError, setMarkError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setInvoiceOverrides({});
+    setMarkingId(null);
+    setMarkError(null);
+  }, [person.id]);
+
+  const invoices = useMemo(
+    () => mergeInvoiceRows(ledger?.invoices ?? [], invoiceOverrides),
+    [invoiceOverrides, ledger?.invoices],
+  );
   const balance = ledger?.balance_owed_cents ?? person.balanceOwedCents;
   const plan = ledger?.plan_name ?? person.plan;
   const planPrice = ledger?.plan_price_cents;
   const last = latestPayment(ledger);
-  const upcoming = nextInvoice(ledger);
+  const upcoming = nextInvoice(invoices);
   const memberCode = payerInitials(person);
+
+  async function markSent(invoiceId: string) {
+    const run =
+      onMarkSent ??
+      (connection ? (id: string) => markInvoiceSent(connection, id) : null);
+    if (!run || markingId) return;
+    setMarkingId(invoiceId);
+    setMarkError(null);
+    const result = await run(invoiceId);
+    setMarkingId(null);
+    if (result.kind !== "ok") {
+      setMarkError({
+        id: invoiceId,
+        message: resultMessage(result, "Unable to mark this invoice as sent."),
+      });
+      return;
+    }
+    setInvoiceOverrides((current) => ({
+      ...current,
+      [result.value.id]: result.value,
+    }));
+    onInvoiceUpdated?.(result.value);
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -181,11 +258,7 @@ export function PersonDetail({
           />
           <Meta
             label="NEXT INVOICE"
-            value={
-              upcoming?.due_at
-                ? formatBillingDate(upcoming.due_at)
-                : "None scheduled"
-            }
+            value={nextInvoiceValue(upcoming)}
             delay={0.18}
           />
           <Meta
@@ -221,8 +294,12 @@ export function PersonDetail({
             </tr>
           </thead>
           <tbody>
-            {(ledger?.invoices ?? []).map((row) => {
-              const voided = atlasInvoiceStatus(row.status) === "void";
+            {invoices.map((row) => {
+              const kind = atlasInvoiceStatus(row.status);
+              const voided = kind === "void";
+              const sentLabel = formatInvoiceSentAt(row.sent_at);
+              const rowError =
+                markError?.id === row.id ? markError.message : null;
               return (
                 <tr
                   key={row.id}
@@ -250,12 +327,38 @@ export function PersonDetail({
                     {formatUsdListMoney(row.total_cents)}
                   </td>
                   <td className="py-3 pl-4">
-                    <InvoiceStatus status={row.status} />
+                    <div className="grid justify-items-start gap-1">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <InvoiceStatus status={row.status} />
+                        {kind === "issued" ? (
+                          <button
+                            type="button"
+                            className="border-b border-hair font-atlas-mono text-[11px] tracking-[0.12em] text-bone hover:border-gold disabled:cursor-wait disabled:opacity-50"
+                            disabled={
+                              (!connection && !onMarkSent) || Boolean(markingId)
+                            }
+                            onClick={() => void markSent(row.id)}
+                          >
+                            {markingId === row.id ? "Marking…" : "Mark sent"}
+                          </button>
+                        ) : null}
+                      </div>
+                      {sentLabel ? (
+                        <p className="font-atlas-mono text-[11px] tracking-[0.12em] text-stone">
+                          {sentLabel}
+                        </p>
+                      ) : null}
+                      {rowError ? (
+                        <p role="alert" className="font-atlas text-sm text-bone">
+                          {rowError}
+                        </p>
+                      ) : null}
+                    </div>
                   </td>
                 </tr>
               );
             })}
-            {!ledger?.invoices.length ? (
+            {!invoices.length ? (
               <tr>
                 <td
                   colSpan={6}
@@ -333,17 +436,23 @@ export function DetailPane({
   ledger,
   loading,
   error,
+  connection = null,
   onNewCharge,
   onRecordPayment,
   onOpenReceipt,
+  onInvoiceUpdated,
+  onMarkSent,
 }: {
   person: PayerPerson | null;
   ledger: PersonLedger | null;
   loading: boolean;
   error: string | null;
+  connection?: Connection | null;
   onNewCharge: () => void;
   onRecordPayment: () => void;
   onOpenReceipt: (paymentId: string) => void;
+  onInvoiceUpdated?: (invoice: LedgerInvoice) => void;
+  onMarkSent?: (invoiceId: string) => Promise<BillingResult<LedgerInvoice>>;
 }) {
   const reduced = useReducedMotion();
   return (
@@ -366,9 +475,12 @@ export function DetailPane({
             ledger={ledger}
             loading={loading}
             error={error}
+            connection={connection}
             onNewCharge={onNewCharge}
             onRecordPayment={onRecordPayment}
             onOpenReceipt={onOpenReceipt}
+            onInvoiceUpdated={onInvoiceUpdated}
+            onMarkSent={onMarkSent}
           />
         </motion.div>
       ) : (

@@ -1,11 +1,15 @@
-export type AtlasInvoiceStatus = "sent" | "paid" | "void";
+import {
+  atlasInvoiceStatus,
+  type AtlasInvoiceStatus,
+} from "./invoice-status.ts";
 
-export function atlasInvoiceStatus(raw: string | null | undefined): AtlasInvoiceStatus {
-  const value = (raw ?? "").trim().toLowerCase();
-  if (value === "paid") return "paid";
-  if (value === "void") return "void";
-  return "sent";
-}
+export type { AtlasInvoiceStatus };
+export {
+  atlasInvoiceStatus,
+  formatInvoiceSentAt,
+  invoiceStatusLabel,
+  isOpenAtlasInvoice,
+} from "./invoice-status.ts";
 
 export function InvoiceStatus({ status }: { status: string }) {
   const kind = atlasInvoiceStatus(status);
@@ -22,6 +26,14 @@ export function InvoiceStatus({ status }: { status: string }) {
       <span className="inline-flex items-center gap-2 font-atlas-mono text-[11px] tracking-[0.14em] text-stone opacity-70">
         <span aria-hidden="true">—</span>
         VOID
+      </span>
+    );
+  }
+  if (kind === "issued") {
+    return (
+      <span className="inline-flex items-center gap-2 font-atlas-mono text-[11px] tracking-[0.14em] text-stone">
+        <span aria-hidden="true">◇</span>
+        ISSUED
       </span>
     );
   }

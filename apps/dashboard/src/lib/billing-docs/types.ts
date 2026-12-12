@@ -69,7 +69,7 @@ export type InvoiceBillTo = {
   address_lines?: string[];
 };
 
-export type InvoiceStatus = "draft" | "sent" | "paid" | "void";
+export type InvoiceStatus = "draft" | "issued" | "sent" | "paid" | "void";
 
 export type Invoice = {
   invoice_id: string;

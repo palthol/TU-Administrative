@@ -59,6 +59,7 @@ export type LedgerInvoice = {
   account_id: string | null;
   participant_id: string | null;
   issued_at: string | null;
+  sent_at: string | null;
   due_at: string | null;
   status: string;
   total_cents: number;
@@ -141,6 +142,7 @@ export type CreatedInvoice = {
   account_id: string | null;
   participant_id: string;
   issued_at: string;
+  sent_at: string | null;
   due_at: string | null;
   status: string;
   total_cents: number;
@@ -195,6 +197,10 @@ function invoicePath(invoiceId: string): string {
   return `${BILLING_INVOICES_PATH}/${encodeURIComponent(invoiceId)}`;
 }
 
+export function invoiceMarkSentPath(invoiceId: string): string {
+  return `${invoicePath(invoiceId)}/mark-sent`;
+}
+
 function noteUnauthorized(adminKey: string): string {
   if (adminKey.trim()) {
     globalThis.window?.dispatchEvent(new Event("operator-session-expired"));
@@ -213,6 +219,8 @@ function classifyFailure(
   data: unknown,
   adminKey: string,
 ): Exclude<BillingResult<never>, { kind: "ok"; value: never }> {
+  const payload = asRecord(data);
+  const errorKey = asString(payload?.error);
   if (status === 401) return { kind: "error", error: noteUnauthorized(adminKey) };
   if (status === 403) {
     return {
@@ -220,11 +228,18 @@ function classifyFailure(
       error: "Your staff role cannot access this information.",
     };
   }
+  if (status === 409 && errorKey === "invoice_already_void") {
+    return { kind: "error", error: "This invoice is already void." };
+  }
+  if (status === 400 && errorKey === "invalid_sent_at") {
+    return { kind: "error", error: "That send date is not valid." };
+  }
+  if (status === 404 && errorKey === "invoice_not_found") {
+    return { kind: "error", error: "Invoice not found." };
+  }
   if (status === 0 || status === 404 || status === 501 || status === 503) {
     return { kind: "unavailable" };
   }
-  const payload = asRecord(data);
-  const errorKey = asString(payload?.error);
   if (
     status === 409 &&
     (errorKey === "nothing_owed" || errorKey === "overpayment_not_allowed")
@@ -342,7 +357,7 @@ function parseCharge(raw: unknown): LedgerCharge | null {
   };
 }
 
-function parseInvoice(raw: unknown): LedgerInvoice | null {
+export function parseLedgerInvoice(raw: unknown): LedgerInvoice | null {
   const row = asRecord(raw);
   if (!row) return null;
   const id = asString(row.id) || asString(row.invoice_id);
@@ -358,6 +373,7 @@ function parseInvoice(raw: unknown): LedgerInvoice | null {
     account_id: asString(row.account_id),
     participant_id: asString(row.participant_id),
     issued_at: asString(row.issued_at),
+    sent_at: asString(row.sent_at),
     due_at: asString(row.due_at),
     status: asString(row.status) ?? "issued",
     total_cents: total,
@@ -451,7 +467,7 @@ export function parsePersonLedger(raw: unknown): PersonLedger | null {
     : [];
   const invoices = Array.isArray(payload.invoices)
     ? payload.invoices
-        .map(parseInvoice)
+        .map(parseLedgerInvoice)
         .filter((row): row is LedgerInvoice => Boolean(row))
     : [];
   const payments = Array.isArray(payload.payments)
@@ -724,11 +740,42 @@ export async function createNumberedInvoice(
         account_id: asString(payload?.account_id) ?? input.accountId ?? null,
         participant_id: participantId,
         issued_at: issuedAt,
+        sent_at: asString(payload?.sent_at),
         due_at: asString(payload?.due_at) ?? input.dueAt ?? null,
         status: asString(payload?.status) ?? "issued",
         total_cents: total,
         charge_ids: chargeIds,
       };
+    },
+  });
+}
+
+export function applyLedgerInvoiceUpdate(
+  ledger: PersonLedger,
+  invoice: LedgerInvoice,
+): PersonLedger {
+  return {
+    ...ledger,
+    invoices: ledger.invoices.map((row) =>
+      row.id === invoice.id ? { ...row, ...invoice } : row,
+    ),
+  };
+}
+
+export async function markInvoiceSent(
+  connection: Connection,
+  invoiceId: string,
+  sentAt?: string | null,
+  signal?: AbortSignal,
+): Promise<BillingResult<LedgerInvoice>> {
+  return billingFetch(connection, invoiceMarkSentPath(invoiceId), {
+    method: "POST",
+    json: sentAt ? { sent_at: sentAt } : {},
+    signal,
+    incomplete: "The invoice was marked sent, but the response was incomplete.",
+    map: (data) => {
+      const payload = asRecord(data);
+      return parseLedgerInvoice(payload?.invoice) ?? parseLedgerInvoice(payload);
     },
   });
 }
@@ -743,7 +790,7 @@ export async function fetchInvoicePrint(
     incomplete: "The invoice print payload was incomplete.",
     map: (data) => {
       const payload = asRecord(data);
-      const invoice = parseInvoice(payload?.invoice);
+      const invoice = parseLedgerInvoice(payload?.invoice);
       if (!invoice) return null;
       const personRow = asRecord(payload?.person);
       const personId =

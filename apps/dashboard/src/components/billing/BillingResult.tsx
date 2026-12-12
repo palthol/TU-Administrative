@@ -19,6 +19,7 @@ import type { Invoice, Receipt } from "../../lib/billing-docs/types.ts";
 import { formatBillingDate, formatBillingDateTime } from "../../lib/billing-docs/format.ts";
 import { fade, motionOrReduced, riseSpring } from "./motion.ts";
 import { HairRule } from "./atlas-ui.tsx";
+import { atlasInvoiceStatus, invoiceStatusLabel } from "./invoice-status.ts";
 
 function RollingInvoiceNumber({ value }: { value: string }) {
   const reduced = useReducedMotion();
@@ -188,7 +189,7 @@ export function BillingResult({
   receivedBy,
   issued,
   due,
-  status = "SENT",
+  status,
   reference,
   receipt,
   invoice,
@@ -215,6 +216,10 @@ export function BillingResult({
     if (invoice) return formatBillingDate(invoice.issued_at);
     return issued ?? "";
   }, [kind, receipt, invoice, issued]);
+  const invoiceStatus =
+    status ?? invoiceStatusLabel(invoice?.status ?? "issued");
+  const statusGold =
+    atlasInvoiceStatus(invoice?.status ?? status ?? "issued") === "sent";
 
   const fields =
     kind === "receipt"
@@ -229,7 +234,7 @@ export function BillingResult({
           { label: "Plan", value: plan },
           { label: "Issued", value: issued ?? dateLine },
           { label: "Due", value: due ?? "" },
-          { label: "Status", value: status, gold: true },
+          { label: "Status", value: invoiceStatus, gold: statusGold },
         ];
 
   return (
