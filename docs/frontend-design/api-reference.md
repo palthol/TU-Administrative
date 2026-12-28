@@ -259,6 +259,48 @@ as **API not available yet**.
 
 ---
 
+## Scheduling v2 (Classes / Sessions)
+
+Staff session list, generation, and later booking. `day_of_week` is ISO-8601
+(`1` = Monday). `start_time` is America/New_York wall-clock. Generation is idempotent
+on `(class_id, starts_at)`.
+
+### `GET /api/admin/scheduling-v2/sessions`
+Query: `start`, `end` (`YYYY-MM-DD`, both required together), `include_cancelled=true`,
+`limit` (default 50, max 200), `offset`. Default window when omitted is the next 14
+gym-local days. Dashboard always sends start/end and extends `end` by one UTC day so
+late New York classes are included, then filters to the gym-local window.
+
+Success `{ ok:true, start, end, limit, offset, rowCount, rows[] }`. Each row:
+
+`id, starts_at, ends_at, session_label, schedule_template_id, class_id, notes,
+cancelled_at, created_at, updated_at, capacity, booked_count, occupied_count,
+open_count, waitlist_count`
+
+`capacity` is `sessions.capacity` or `classes.capacity`. `occupied_count` is
+`booked + attended + no_show`. `open_count` is `max(0, capacity - occupied_count)` or
+`null` when capacity is unset.
+
+### `GET /api/admin/scheduling-v2/sessions/:sessionId`
+→ `{ ok:true, session }` (same object as a list row).
+Errors: `invalid_session_id`, `session_not_found`.
+
+### `POST /api/admin/scheduling-v2/generate-sessions`
+Staff-only (`owner` / `front_desk`). Body all optional:
+
+```json
+{ "start": "2026-06-01", "end": "2026-06-28", "class_id": "uuid optional" }
+```
+
+Dashboard sends `{}` so the API uses gym-today through gym-today + 27 days.
+Success `{ ok:true, start, end, created_count, skipped_count, created[] }`.
+Retry: `created_count: 0` and `skipped_count` for already-present occurrences.
+Errors: `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`,
+`range_too_long`, `invalid_class_id`, `class_inactive`, `class_not_found`,
+`403 forbidden` (finance).
+
+---
+
 ## Participants
 
 ### `GET /api/admin/participants/search?q=<text>&limit=8`

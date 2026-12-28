@@ -64,6 +64,13 @@ const classSession = {
   ends_at: `${nextDay}T00:00:00Z`,
   session_label: "[TU-TEST] Evening class",
   cancelled_at: null,
+  class_id: "class-synthetic",
+  notes: null,
+  capacity: 16,
+  booked_count: 1,
+  occupied_count: 1,
+  open_count: 15,
+  waitlist_count: 0,
 };
 const waiver = {
   waiver_id: "test-waiver",
@@ -147,9 +154,25 @@ async function verify(width) {
           path.endsWith("/billing/subscription-plan-change") ||
           path.endsWith("/billing/charges") ||
           path.endsWith("/billing/invoices") ||
-          path.endsWith("/billing/ledger/payments"),
-        "Dashboard writes are limited to enrollment and billing ledger routes",
+          path.endsWith("/billing/ledger/payments") ||
+          path.endsWith("/scheduling-v2/generate-sessions"),
+        "Dashboard writes are limited to enrollment, billing, and session generation routes",
       );
+      if (path.endsWith("/scheduling-v2/generate-sessions")) {
+        await route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            ok: true,
+            start: day,
+            end: nextDay,
+            created_count: 0,
+            skipped_count: 8,
+            created: [],
+          },
+        });
+        return;
+      }
       if (path.endsWith("/billing/ledger/payments")) {
         await route.fulfill({
           status: 200,
@@ -272,9 +295,16 @@ async function verify(width) {
           },
         ],
       };
-    else if (path.endsWith("/scheduling/sessions"))
+    else if (/\/scheduling-v2\/sessions\/[^/]+$/.test(path))
       data = {
         ok: true,
+        session: classSession,
+      };
+    else if (path.endsWith("/scheduling-v2/sessions"))
+      data = {
+        ok: true,
+        start: day,
+        end: nextDay,
         rows: [
           classSession,
           {
@@ -290,14 +320,6 @@ async function verify(width) {
             session_label: "Outside local day",
             starts_at: `${day}T02:00:00Z`,
           },
-        ],
-      };
-    else if (path.endsWith("/scheduling/sessions/test-session"))
-      data = {
-        ok: true,
-        session: classSession,
-        attendance: [
-          { participant_id: "unhydrated-person", status: "present" },
         ],
       };
     else if (path.endsWith("/waivers"))
@@ -679,14 +701,16 @@ async function verify(width) {
 
   await nav.getByRole("link", { name: "Today", exact: true }).click();
   await page
-    .getByRole("button", { name: "View attendance", exact: true })
+    .getByRole("button", { name: "Open session", exact: true })
     .first()
     .click();
   await page
-    .getByRole("heading", { name: "[TU-TEST] Evening class attendance" })
+    .getByRole("heading", { name: "[TU-TEST] Evening class", level: 2 })
     .waitFor();
+  await page.getByText("1 booked / 16 · 0 waitlist", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Generate 4 weeks", exact: true }).click();
   await page
-    .getByText("1 saved attendance records.", { exact: false })
+    .getByText("No new sessions. 8 already existed.", { exact: false })
     .waitFor();
   assert.equal(
     await page.getByText("unhydrated-person", { exact: true }).count(),

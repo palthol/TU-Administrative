@@ -24,8 +24,9 @@ test("New York date is previous local day around UTC midnight", () => {
 });
 
 test("agenda fetches both intersecting UTC dates and preserves pagination/cancellations", () => {
-  const params = new URL(`http://local${agendaQuery("2026-12-31", 200)}`)
-    .searchParams;
+  const path = agendaQuery("2026-12-31", 200);
+  assert.match(path, /\/api\/admin\/scheduling-v2\/sessions\?/);
+  const params = new URL(`http://local${path}`).searchParams;
   assert.equal(params.get("start"), "2026-12-31");
   assert.equal(params.get("end"), "2027-01-01");
   assert.equal(params.get("include_cancelled"), "true");

@@ -18,9 +18,12 @@ export type Participant = {
   accounts?: Account[];
 };
 export type Staff = {
+  id?: string | null;
+  email?: string | null;
   display_name: string;
   role: "owner" | "finance" | "front_desk";
   auth_method: string;
+  actor_label?: string | null;
 };
 export type Row = Record<string, unknown>;
 export type Session = {
@@ -55,7 +58,7 @@ export function agendaQuery(day: string, offset = 0): string {
   if (!isDate(day)) throw new Error("Choose a valid class date.");
   const next = new Date(`${day}T12:00:00Z`);
   next.setUTCDate(next.getUTCDate() + 1);
-  return `/api/admin/scheduling/sessions?${new URLSearchParams({ start: day, end: next.toISOString().slice(0, 10), include_cancelled: "true", limit: "200", offset: String(offset) })}`;
+  return `/api/admin/scheduling-v2/sessions?${new URLSearchParams({ start: day, end: next.toISOString().slice(0, 10), include_cancelled: "true", limit: "200", offset: String(offset) })}`;
 }
 
 export function localSessions(rows: Session[], day: string): Session[] {
