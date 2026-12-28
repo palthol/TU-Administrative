@@ -1,6 +1,14 @@
 import { adminFetch } from "./admin-api";
 import { hasFromLoginFlag, redirectToLogin } from "./login-url";
-import { agendaQuery, localSessions, type Session } from "./operator";
+import { agendaQuery } from "./operator";
+import {
+  SESSION_LIST_LIMIT,
+  SESSION_LIST_MAX_PAGES,
+  parseScheduledSession,
+  sessionListQuery,
+  sessionsInRange,
+  type ScheduledSession,
+} from "./scheduling";
 
 export async function readAdmin<T>(
   base: string,
@@ -33,7 +41,7 @@ export async function readAdmin<T>(
   }
   const shape = data as Record<string, unknown>;
   const listPath =
-    /\/participants\/search|\/reporting\/views\/|\/waivers\?|\/scheduling\/sessions\?|\/billing\/(operating-expenses|marketing-leads)/.test(
+    /\/participants\/search|\/reporting\/views\/|\/waivers\?|\/scheduling(?:-v2)?\/sessions\?|\/billing\/(operating-expenses|marketing-leads)/.test(
       path,
     );
   if (listPath && !Array.isArray(shape.rows))
@@ -69,25 +77,41 @@ export async function readAdmin<T>(
   return data;
 }
 
+export async function readSessionWindow(
+  base: string,
+  key: string,
+  start: string,
+  end: string,
+  signal?: AbortSignal,
+): Promise<{ rows: ScheduledSession[]; partial: boolean }> {
+  const rows: ScheduledSession[] = [];
+  for (let page = 0; page < SESSION_LIST_MAX_PAGES; page++) {
+    const data = await readAdmin<{ rows: unknown[] }>(
+      base,
+      key,
+      sessionListQuery(start, end, page * SESSION_LIST_LIMIT),
+      signal,
+    );
+    if (!Array.isArray(data.rows)) {
+      throw new Error("Class response is incomplete.");
+    }
+    for (const row of data.rows) {
+      const parsed = parseScheduledSession(row);
+      if (parsed) rows.push(parsed);
+    }
+    if (data.rows.length < SESSION_LIST_LIMIT) {
+      return { rows: sessionsInRange(rows, start, end), partial: false };
+    }
+  }
+  return { rows: sessionsInRange(rows, start, end), partial: true };
+}
+
 export async function readAgenda(
   base: string,
   key: string,
   day: string,
   signal?: AbortSignal,
-) {
-  const rows: Session[] = [];
-  for (let page = 0; page < 10; page++) {
-    const data = await readAdmin<{ rows: Session[] }>(
-      base,
-      key,
-      agendaQuery(day, page * 200),
-      signal,
-    );
-    if (!Array.isArray(data.rows))
-      throw new Error("Class response is incomplete.");
-    rows.push(...data.rows);
-    if (data.rows.length < 200)
-      return { rows: localSessions(rows, day), partial: false };
-  }
-  return { rows: localSessions(rows, day), partial: true };
+): Promise<{ rows: ScheduledSession[]; partial: boolean }> {
+  agendaQuery(day);
+  return readSessionWindow(base, key, day, day, signal);
 }

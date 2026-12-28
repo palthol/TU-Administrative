@@ -53,7 +53,8 @@ select {
 }
 button,
 input,
-select {
+select,
+textarea {
   min-height: 44px;
   font-size: 1rem;
 }
@@ -416,6 +417,23 @@ p {
 }
 .class-card .muted {
   font-size: 0.825rem;
+}
+.seat-line {
+  font-size: 0.825rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.25rem;
+}
+.session-day {
+  display: grid;
+  gap: 0;
+}
+.session-day .section-label {
+  margin: 0.75rem 0 0;
+}
+input,
+select,
+textarea {
+  scroll-margin-bottom: 8rem;
 }
 .date-filter {
   display: flex;

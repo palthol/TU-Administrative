@@ -51,7 +51,7 @@ const navCopy: Record<Destination, string> = {
   People: "Find the right person and their linked payer.",
   Enrollment: "Placeholder people and subscription enrollment.",
   Billing: "Record a payment or add a charge.",
-  Classes: "The gym’s local day, in time order.",
+  Classes: "Scheduled sessions, seat counts, and 4-week generation.",
   More: "Reports and the tools behind the desk.",
 };
 const fromHash = (): Destination =>
@@ -450,7 +450,9 @@ function Workspace({
             <span className="release-badge">
               {nav === "Enrollment"
                 ? "Writes when the API is available"
-                : "Read-only interim release"}
+                : nav === "Classes"
+                  ? "Sessions from the live schedule"
+                  : "Read-only interim release"}
             </span>
           </div>
           {nav === "People" && (
@@ -513,6 +515,7 @@ function Workspace({
             <div hidden={nav !== "Classes"}>
               <Classes
                 connection={connection}
+                staff={staff}
                 day={day}
                 setDay={setDay}
                 session={classSession}
