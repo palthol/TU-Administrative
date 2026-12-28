@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  GENERATE_FORBIDDEN_MESSAGE,
   GENERATE_SESSIONS_PATH,
   SESSIONS_PATH,
+  WRITE_FORBIDDEN_MESSAGE,
   addCalendarDays,
   beginGenerate,
   canGenerateSessions,
@@ -211,7 +211,7 @@ test("finance cannot generate sessions", () => {
   assert.equal(canGenerateSessions("front_desk"), true);
   assert.equal(
     schedulingErrorMessage(403, { error: "forbidden" }, "x"),
-    GENERATE_FORBIDDEN_MESSAGE,
+    "Your staff role cannot change this.",
   );
 });
 
@@ -246,7 +246,7 @@ test("generateFourWeeks maps role denial without faking success", async () => {
     const result = await generateFourWeeks(connection);
     assert.equal(result.kind, "error");
     if (result.kind === "error") {
-      assert.equal(result.error, GENERATE_FORBIDDEN_MESSAGE);
+      assert.equal(result.error, WRITE_FORBIDDEN_MESSAGE);
     }
   });
 });

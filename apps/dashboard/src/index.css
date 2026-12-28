@@ -430,6 +430,32 @@ p {
 .session-day .section-label {
   margin: 0.75rem 0 0;
 }
+.roster-row {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.85rem 0;
+  border-top: 1px solid hsl(var(--border));
+}
+.roster-row h4 {
+  margin: 0;
+  font-size: 1rem;
+}
+.override-row {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.override-row input {
+  min-height: 1.25rem;
+  width: 1.25rem;
+}
+.credit-adjust,
+.book-member {
+  padding-bottom: 6rem;
+}
+.attendance-report .metric-grid {
+  margin-bottom: 0.5rem;
+}
 input,
 select,
 textarea {

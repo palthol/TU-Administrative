@@ -155,8 +155,13 @@ async function verify(width) {
           path.endsWith("/billing/charges") ||
           path.endsWith("/billing/invoices") ||
           path.endsWith("/billing/ledger/payments") ||
-          path.endsWith("/scheduling-v2/generate-sessions"),
-        "Dashboard writes are limited to enrollment, billing, and session generation routes",
+          path.endsWith("/scheduling-v2/generate-sessions") ||
+          path.endsWith("/bookings") ||
+          path.endsWith("/cancel") ||
+          path.endsWith("/check-in") ||
+          path.endsWith("/no-show") ||
+          path.endsWith("/credits/adjust"),
+        "Dashboard writes are limited to enrollment, billing, and scheduling-v2 routes",
       );
       if (path.endsWith("/scheduling-v2/generate-sessions")) {
         await route.fulfill({
@@ -294,6 +299,97 @@ async function verify(width) {
             latest_waiver_at: null,
           },
         ],
+      };
+    else if (path.endsWith("/bookings"))
+      data = {
+        ok: true,
+        session_id: classSession.id,
+        capacity: 16,
+        occupied_count: 1,
+        booked_count: 1,
+        waitlist_count: 0,
+        rows: [
+          {
+            id: "bk-synthetic",
+            session_id: classSession.id,
+            participant_id: person.participant_id,
+            status: "booked",
+            credit_state: "held",
+            created_at: `${day}T12:00:00Z`,
+            updated_at: `${day}T12:00:00Z`,
+            cancelled_at: null,
+            checked_in_at: null,
+            no_show_at: null,
+            promoted_at: null,
+            created_by: "staff:test",
+            booked_by: null,
+            cancelled_by: null,
+            checked_in_by: null,
+            no_show_by: null,
+            participant: {
+              id: person.participant_id,
+              full_name: person.full_name,
+              email: "casey.ray@tu-test.invalid",
+              is_placeholder: false,
+            },
+          },
+        ],
+      };
+    else if (path.includes("/reports/attendance"))
+      data = {
+        ok: true,
+        from: day,
+        to: day,
+        rowCount: 1,
+        rows: [
+          {
+            session_id: classSession.id,
+            starts_at: classSession.starts_at,
+            ends_at: classSession.ends_at,
+            session_label: classSession.session_label,
+            class_id: classSession.class_id,
+            cancelled_at: null,
+            booked: 1,
+            checked_in: 0,
+            no_shows: 0,
+            late_cancels: 0,
+          },
+        ],
+      };
+    else if (path.includes("/reports/participants"))
+      data = {
+        ok: true,
+        from: day,
+        to: day,
+        rowCount: 1,
+        rows: [
+          {
+            participant_id: person.participant_id,
+            full_name: person.full_name,
+            email: "casey.ray@tu-test.invalid",
+            classes_attended: 0,
+            credits_used: 0,
+          },
+        ],
+      };
+    else if (path.includes("/credits"))
+      data = {
+        ok: true,
+        credits: {
+          participant_id: person.participant_id,
+          week_start: day,
+          kind: "weekday",
+          mode: "unlimited",
+          weekly_limit: null,
+          adjustments: 0,
+          held: 0,
+          consumed: 0,
+          spent: 0,
+          remaining: null,
+          entitlement_id: "ent-synthetic",
+          applies_to: "weekday",
+          access_override: false,
+        },
       };
     else if (/\/scheduling-v2\/sessions\/[^/]+$/.test(path))
       data = {
@@ -708,6 +804,7 @@ async function verify(width) {
     .getByRole("heading", { name: "[TU-TEST] Evening class", level: 2 })
     .waitFor();
   await page.getByText("1 booked / 16 · 0 waitlist", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Check in", exact: true }).waitFor();
   await page.getByRole("button", { name: "Generate 4 weeks", exact: true }).click();
   await page
     .getByText("No new sessions. 8 already existed.", { exact: false })
