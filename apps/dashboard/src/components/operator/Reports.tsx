@@ -1,7 +1,16 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { isDate, type Row } from "@/lib/operator";
+import { isDate, localDate, type Row } from "@/lib/operator";
+import {
+  readAttendanceReport,
+  readParticipantAttendanceReport,
+  resultMessage,
+} from "@/lib/scheduling-api";
+import {
+  attendanceRangeError,
+  defaultAttendanceWindow,
+} from "@/lib/scheduling";
 import {
   ExternalToolLink,
   Limitation,
@@ -9,7 +18,9 @@ import {
   ReadStatus,
   Records,
   useEndpoint,
+  useRead,
   type Connection,
+  type ReadState,
 } from "./shared";
 
 const reports = [
@@ -160,7 +171,9 @@ export function More({
   viewerUrl: string | null;
 }) {
   const [slug, setSlug] = useState<string>(reports[0].slug);
-  const [tool, setTool] = useState<"reports" | "expenses" | "leads">("reports");
+  const [tool, setTool] = useState<
+    "reports" | "attendance" | "expenses" | "leads"
+  >("reports");
   return (
     <div className="stack">
       <Panel
@@ -168,7 +181,7 @@ export function More({
         hint="Read-only operations, with explicit scope"
       >
         <div className="tool-grid">
-          {(["reports", "expenses", "leads"] as const).map((t) => (
+          {(["reports", "attendance", "expenses", "leads"] as const).map((t) => (
             <Button
               variant={tool === t ? "default" : "outline"}
               key={t}
@@ -179,7 +192,9 @@ export function More({
                 ? "Trial inquiries"
                 : t === "expenses"
                   ? "Operating expenses"
-                  : "Reports"}
+                  : t === "attendance"
+                    ? "Attendance"
+                    : "Reports"}
             </Button>
           ))}
         </div>
@@ -192,6 +207,9 @@ export function More({
           included in links.
         </p>
       </Panel>
+      {tool === "attendance" && (
+        <AttendanceReports connection={connection} />
+      )}
       {tool === "reports" && (
         <>
           <label htmlFor="report-choice">Report</label>
@@ -246,6 +264,138 @@ export function More({
         available in this release.
       </Limitation>
     </div>
+  );
+}
+
+function AttendanceReports({ connection }: { connection: Connection }) {
+  const initial = defaultAttendanceWindow(localDate());
+  const [draftFrom, setDraftFrom] = useState(initial.start);
+  const [draftTo, setDraftTo] = useState(initial.end);
+  const [applied, setApplied] = useState(initial);
+  const draftError = attendanceRangeError(draftFrom, draftTo);
+  const { apiBase, adminKey } = connection;
+  const sessionsLoad = useCallback(
+    async (signal: AbortSignal) => {
+      const result = await readAttendanceReport(
+        { apiBase, adminKey },
+        applied.start,
+        applied.end,
+        signal,
+      );
+      if (result.kind === "aborted") {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (result.kind === "ok") return result.value;
+      throw new Error(resultMessage(result, "Could not load attendance."));
+    },
+    [apiBase, adminKey, applied.start, applied.end],
+  );
+  const peopleLoad = useCallback(
+    async (signal: AbortSignal) => {
+      const result = await readParticipantAttendanceReport(
+        { apiBase, adminKey },
+        applied.start,
+        applied.end,
+        signal,
+      );
+      if (result.kind === "aborted") {
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (result.kind === "ok") return result.value;
+      throw new Error(
+        resultMessage(result, "Could not load participant attendance."),
+      );
+    },
+    [apiBase, adminKey, applied.start, applied.end],
+  );
+  const sessions = useRead(sessionsLoad, `att:${applied.start}:${applied.end}`);
+  const people = useRead(peopleLoad, `ppl:${applied.start}:${applied.end}`);
+  return (
+    <div className="stack attendance-report">
+      <Panel title="Attendance reports" hint="UTC day window, at most 92 days">
+        <form
+          className="date-filter"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!draftError) {
+              setApplied({ start: draftFrom, end: draftTo });
+            }
+          }}
+        >
+          <label htmlFor="attendance-from">From</label>
+          <Input
+            id="attendance-from"
+            type="date"
+            value={draftFrom}
+            onChange={(e) => setDraftFrom(e.target.value)}
+          />
+          <label htmlFor="attendance-to">To</label>
+          <Input
+            id="attendance-to"
+            type="date"
+            value={draftTo}
+            onChange={(e) => setDraftTo(e.target.value)}
+          />
+          <Button disabled={Boolean(draftError)}>Apply dates</Button>
+        </form>
+        {draftError && <p role="alert">{draftError}</p>}
+        <p className="muted">
+          {applied.start} through {applied.end}
+        </p>
+      </Panel>
+      <AttendanceTable
+        title="By session"
+        state={sessions}
+        fields={[
+          "session_label",
+          "starts_at",
+          "booked",
+          "checked_in",
+          "no_shows",
+          "late_cancels",
+        ]}
+        empty="No sessions in this date range."
+      />
+      <AttendanceTable
+        title="By participant"
+        state={people}
+        fields={[
+          "full_name",
+          "email",
+          "classes_attended",
+          "credits_used",
+        ]}
+        empty="No participant attendance in this date range."
+      />
+    </div>
+  );
+}
+
+function AttendanceTable({
+  title,
+  state,
+  fields,
+  empty,
+}: {
+  title: string;
+  state: ReadState<{ rows: Row[] }>;
+  fields: string[];
+  empty: string;
+}) {
+  return (
+    <Panel
+      title={title}
+      action={
+        <Button variant="outline" onClick={state.retry} disabled={state.loading}>
+          Refresh report
+        </Button>
+      }
+    >
+      <ReadStatus state={state} />
+      {state.data && (
+        <Records rows={state.data.rows} fields={fields} empty={empty} />
+      )}
+    </Panel>
   );
 }
 

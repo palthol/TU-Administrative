@@ -34,6 +34,7 @@ import {
   useRead,
   type Connection,
 } from "./shared";
+import { SessionRoster } from "./SessionRoster";
 
 function sessionTime(value: string): string {
   return new Date(value).toLocaleTimeString("en-US", {
@@ -270,6 +271,7 @@ export function Classes({
       {session && (
         <SessionDetail
           connection={connection}
+          staff={staff}
           session={session}
           onClose={() => setSession(null)}
         />
@@ -339,10 +341,12 @@ function SessionList({
 
 function SessionDetail({
   connection,
+  staff,
   session,
   onClose,
 }: {
   connection: Connection;
+  staff: Staff;
   session: Session;
   onClose: () => void;
 }) {
@@ -405,6 +409,11 @@ function SessionDetail({
             </div>
           </div>
           <p className="muted">{seatSummary(detailed)}</p>
+          <SessionRoster
+            connection={connection}
+            staff={staff}
+            session={detailed}
+          />
         </>
       )}
       <Button variant="outline" onClick={state.retry} disabled={state.loading}>

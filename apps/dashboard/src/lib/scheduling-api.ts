@@ -3,14 +3,38 @@ import { hasFromLoginFlag, redirectToLogin } from "./login-url.ts";
 import {
   API_UNAVAILABLE_MESSAGE,
   GENERATE_SESSIONS_PATH,
+  attendanceReportPath,
+  bookingActionPath,
   isUnavailableStatus,
+  parseAttendanceParticipantRow,
+  parseAttendanceReport,
+  parseAttendanceSessionRow,
+  parseCancelResult,
+  parseCheckInResult,
+  parseClassCredits,
+  parseCreditAdjustResult,
   parseGenerateSessionsResult,
   parseScheduledSession,
+  parseSessionBooking,
+  parseSessionRoster,
+  participantCreditsAdjustPath,
+  participantCreditsPath,
+  participantReportPath,
   schedulingErrorMessage,
+  sessionBookingsPath,
   sessionDetailPath,
+  type AttendanceParticipantRow,
+  type AttendanceReport,
+  type AttendanceSessionRow,
+  type CancelResult,
+  type CheckInResult,
+  type ClassCredits,
+  type CreditAdjustResult,
   type GenerateSessionsResult,
   type ScheduledSession,
   type SchedulingResult,
+  type SessionBooking,
+  type SessionRoster,
 } from "./scheduling.ts";
 
 type Connection = { apiBase: string; adminKey: string };
@@ -126,4 +150,138 @@ export function resultMessage(
   if (result.kind === "unavailable") return API_UNAVAILABLE_MESSAGE;
   if (result.kind === "error") return result.error;
   return fallback;
+}
+
+export async function readSessionRoster(
+  connection: Connection,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<SchedulingResult<SessionRoster>> {
+  return schedulingFetch(connection, `${sessionBookingsPath(sessionId)}?limit=200`, {
+    signal,
+    incomplete: "The roster response was incomplete.",
+    map: parseSessionRoster,
+  });
+}
+
+export async function bookSession(
+  connection: Connection,
+  sessionId: string,
+  body: { participant_id: string; override?: boolean },
+  signal?: AbortSignal,
+): Promise<SchedulingResult<SessionBooking>> {
+  return schedulingFetch(connection, sessionBookingsPath(sessionId), {
+    method: "POST",
+    json: {
+      participant_id: body.participant_id,
+      override: body.override === true,
+    },
+    signal,
+    incomplete: "The booking was created, but the response was incomplete.",
+    map: (data) => parseSessionBooking(asRecord(data)?.booking),
+  });
+}
+
+export async function cancelBooking(
+  connection: Connection,
+  bookingId: string,
+  signal?: AbortSignal,
+): Promise<SchedulingResult<CancelResult>> {
+  return schedulingFetch(connection, bookingActionPath(bookingId, "cancel"), {
+    method: "POST",
+    json: {},
+    signal,
+    incomplete: "The booking was cancelled, but the response was incomplete.",
+    map: parseCancelResult,
+  });
+}
+
+export async function checkInBooking(
+  connection: Connection,
+  bookingId: string,
+  signal?: AbortSignal,
+): Promise<SchedulingResult<CheckInResult>> {
+  return schedulingFetch(connection, bookingActionPath(bookingId, "check-in"), {
+    method: "POST",
+    json: {},
+    signal,
+    incomplete: "Check-in was recorded, but the response was incomplete.",
+    map: parseCheckInResult,
+  });
+}
+
+export async function markBookingNoShow(
+  connection: Connection,
+  bookingId: string,
+  signal?: AbortSignal,
+): Promise<SchedulingResult<SessionBooking>> {
+  return schedulingFetch(connection, bookingActionPath(bookingId, "no-show"), {
+    method: "POST",
+    json: {},
+    signal,
+    incomplete: "No-show was recorded, but the response was incomplete.",
+    map: (data) => parseSessionBooking(asRecord(data)?.booking),
+  });
+}
+
+export async function readParticipantCredits(
+  connection: Connection,
+  participantId: string,
+  options: { sessionId?: string; weekStart?: string } = {},
+  signal?: AbortSignal,
+): Promise<SchedulingResult<ClassCredits>> {
+  return schedulingFetch(
+    connection,
+    participantCreditsPath(participantId, options),
+    {
+      signal,
+      incomplete: "The credit snapshot was incomplete.",
+      map: parseClassCredits,
+    },
+  );
+}
+
+export async function adjustParticipantCredits(
+  connection: Connection,
+  participantId: string,
+  body: { quantity: number; reason: string; week_start?: string },
+  signal?: AbortSignal,
+): Promise<SchedulingResult<CreditAdjustResult>> {
+  return schedulingFetch(
+    connection,
+    participantCreditsAdjustPath(participantId),
+    {
+      method: "POST",
+      json: body,
+      signal,
+      incomplete: "The credit adjustment response was incomplete.",
+      map: parseCreditAdjustResult,
+    },
+  );
+}
+
+export async function readAttendanceReport(
+  connection: Connection,
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+): Promise<SchedulingResult<AttendanceReport<AttendanceSessionRow>>> {
+  return schedulingFetch(connection, attendanceReportPath(from, to), {
+    signal,
+    incomplete: "The attendance report was incomplete.",
+    map: (data) => parseAttendanceReport(data, parseAttendanceSessionRow),
+  });
+}
+
+export async function readParticipantAttendanceReport(
+  connection: Connection,
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+): Promise<SchedulingResult<AttendanceReport<AttendanceParticipantRow>>> {
+  return schedulingFetch(connection, participantReportPath(from, to), {
+    signal,
+    incomplete: "The participant attendance report was incomplete.",
+    map: (data) => parseAttendanceReport(data, parseAttendanceParticipantRow),
+  });
 }

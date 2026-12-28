@@ -299,6 +299,42 @@ Errors: `invalid_start`, `invalid_end`, `end_must_be_on_or_after_start`,
 `range_too_long`, `invalid_class_id`, `class_inactive`, `class_not_found`,
 `403 forbidden` (finance).
 
+### `GET /api/admin/scheduling-v2/sessions/:sessionId/bookings`
+Roster. Query `limit`/`offset`. Success includes `capacity`, `occupied_count`,
+`booked_count`, `waitlist_count`, and `rows[]` with `status`, `credit_state`, and
+`participant: { id, full_name, email, is_placeholder }`.
+
+### `POST /api/admin/scheduling-v2/sessions/:sessionId/bookings`
+Body `{ "participant_id", "override": false }`. Full sessions waitlist (`200`,
+`status: "waitlisted"`). Limited plans hold a credit on `booked`. `409 no_credit`
+unless `override` is true.
+
+### `POST /api/admin/scheduling-v2/bookings/:bookingId/cancel`
+>3 elapsed hours before `starts_at` → `cancelled` and held credit released.
+At or inside 3 hours → `late_cancelled` and held credit consumed.
+
+### `POST /api/admin/scheduling-v2/bookings/:bookingId/check-in`
+Marks `attended` and consumes a held credit. Repeat check-in is a no-op.
+`waiver_warning: true` when the participant has no waiver row; check-in still succeeds.
+
+### `POST /api/admin/scheduling-v2/bookings/:bookingId/no-show`
+At or after `starts_at` only. Consumes a held credit. Before start → `booking_closed`.
+
+### `GET /api/admin/scheduling-v2/participants/:participantId/credits`
+Query: optional `session_id`, `week_start` (Eastern Monday).
+`mode` is `limited` | `unlimited` | `none`. Gym week is America/New_York Monday.
+
+### `POST /api/admin/scheduling-v2/participants/:participantId/credits/adjust`
+Body `{ "quantity": 1, "reason": "makeup class", "week_start": "2026-12-14" }`.
+Quantity is a non-zero signed integer. Reason required (1–500). `issued_by` is a
+staff UUID for personal keys; shared `ADMIN_API_KEY` and cookie sessions leave it null.
+
+### `GET /api/admin/scheduling-v2/reports/attendance?from&to`
+Per-session booked / checked_in / no_shows / late_cancels. Max 92 days.
+
+### `GET /api/admin/scheduling-v2/reports/participants?from&to`
+Per-participant `classes_attended` and `credits_used` for the same window.
+
 ---
 
 ## Participants
