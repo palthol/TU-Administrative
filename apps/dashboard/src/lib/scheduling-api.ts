@@ -16,12 +16,16 @@ import {
   parseGenerateSessionsResult,
   parseScheduledSession,
   parseSessionBooking,
+  parseSessionContent,
+  parseSessionContentList,
   parseSessionRoster,
   participantCreditsAdjustPath,
   participantCreditsPath,
   participantReportPath,
   schedulingErrorMessage,
   sessionBookingsPath,
+  sessionContentListQuery,
+  sessionContentPath,
   sessionDetailPath,
   type AttendanceParticipantRow,
   type AttendanceReport,
@@ -34,6 +38,7 @@ import {
   type ScheduledSession,
   type SchedulingResult,
   type SessionBooking,
+  type SessionContent,
   type SessionRoster,
 } from "./scheduling.ts";
 
@@ -81,6 +86,8 @@ async function schedulingFetch<T>(
     signal?: AbortSignal;
     map: (data: unknown) => T | null;
     incomplete: string;
+    missingError?: string;
+    missingValue?: T;
   },
 ): Promise<SchedulingResult<T>> {
   if (options.signal?.aborted) return { kind: "aborted" };
@@ -100,6 +107,14 @@ async function schedulingFetch<T>(
     );
     if (options.signal?.aborted) return { kind: "aborted" };
     const payload = asRecord(data);
+    if (
+      options.missingError &&
+      status === 404 &&
+      payload?.error === options.missingError &&
+      options.missingValue !== undefined
+    ) {
+      return { kind: "ok", value: options.missingValue };
+    }
     if (!ok || payload?.ok === false) {
       return classifyFailure(status, data, connection.adminKey);
     }
@@ -270,6 +285,65 @@ export async function readAttendanceReport(
     signal,
     incomplete: "The attendance report was incomplete.",
     map: (data) => parseAttendanceReport(data, parseAttendanceSessionRow),
+  });
+}
+
+export async function readSessionContent(
+  connection: Connection,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<SchedulingResult<SessionContent | null>> {
+  return schedulingFetch(connection, sessionContentPath(sessionId), {
+    signal,
+    incomplete: "The session notes response was incomplete.",
+    missingError: "content_not_found",
+    missingValue: null,
+    map: (data) => parseSessionContent(asRecord(data)?.content),
+  });
+}
+
+export async function listSessionContent(
+  connection: Connection,
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<SchedulingResult<SessionContent[]>> {
+  return schedulingFetch(connection, sessionContentListQuery(sessionId), {
+    signal,
+    incomplete: "The session notes list was incomplete.",
+    map: parseSessionContentList,
+  });
+}
+
+export async function createSessionContent(
+  connection: Connection,
+  sessionId: string,
+  body: { notes: string; visibility?: "staff" | "members" | "public" },
+  signal?: AbortSignal,
+): Promise<SchedulingResult<SessionContent>> {
+  return schedulingFetch(connection, sessionContentPath(sessionId), {
+    method: "POST",
+    json: {
+      notes: body.notes,
+      visibility: body.visibility ?? "staff",
+    },
+    signal,
+    incomplete: "Notes were saved, but the response was incomplete.",
+    map: (data) => parseSessionContent(asRecord(data)?.content),
+  });
+}
+
+export async function updateSessionContent(
+  connection: Connection,
+  sessionId: string,
+  body: { notes: string | null },
+  signal?: AbortSignal,
+): Promise<SchedulingResult<SessionContent>> {
+  return schedulingFetch(connection, sessionContentPath(sessionId), {
+    method: "PATCH",
+    json: body,
+    signal,
+    incomplete: "Notes were updated, but the response was incomplete.",
+    map: (data) => parseSessionContent(asRecord(data)?.content),
   });
 }
 
