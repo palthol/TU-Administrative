@@ -23,6 +23,12 @@ export const PARTICIPANT_REPORT_PATH =
   "/api/admin/scheduling-v2/reports/participants";
 export const ATTENDANCE_REPORT_MAX_DAYS = 92;
 export const EARLY_CANCEL_HOURS = 3;
+export const SESSION_CONTENT_PATH = "/api/admin/scheduling-v2/session-content";
+export const NOTES_MAX_LENGTH = 8000;
+export const SHARED_KEY_NOTES_MESSAGE =
+  "This workspace is using the shared operator key, not a personal staff id (AUTH-1 is not issued). Notes still save; they will not be attributed to a person until a personal owner key is issued.";
+export const ACTOR_REQUIRED_MESSAGE =
+  "This API needs a personal staff id to save notes. Sign in with a personal owner key (AUTH-1) instead of the shared operator key.";
 
 export type ScheduledSession = Session & {
   class_id: string | null;
@@ -301,6 +307,20 @@ export function schedulingErrorMessage(
       return "Enter a reason between 1 and 500 characters.";
     case "invalid_week_start":
       return "Week start must be an Eastern Monday (YYYY-MM-DD).";
+    case "content_not_found":
+      return "No notes saved for this session.";
+    case "already_exists":
+      return "Notes already exist for this session.";
+    case "invalid_notes":
+      return "Notes must be 8,000 characters or fewer.";
+    case "invalid_visibility":
+      return "Visibility must be staff, members, or public.";
+    case "no_updates":
+      return "No note changes to save.";
+    case "actor_required":
+    case "staff_user_required":
+    case "staff_id_required":
+      return ACTOR_REQUIRED_MESSAGE;
     default:
       return key ? `Unavailable: ${key}.` : fallback;
   }
@@ -796,4 +816,70 @@ export function validateCreditAdjustment(
     return "Quantity must be a non-zero whole number.";
   }
   return null;
+}
+
+export const CONTENT_VISIBILITIES = ["staff", "members", "public"] as const;
+export type ContentVisibility = (typeof CONTENT_VISIBILITIES)[number];
+
+export type SessionContent = {
+  id: string;
+  session_id: string;
+  notes: string | null;
+  video_url: string | null;
+  visibility: ContentVisibility;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export function sessionContentPath(sessionId: string): string {
+  return `${sessionDetailPath(sessionId)}/content`;
+}
+
+export function sessionContentListQuery(sessionId: string): string {
+  return `${SESSION_CONTENT_PATH}?${new URLSearchParams({
+    session_id: sessionId,
+    limit: "50",
+  })}`;
+}
+
+export function parseSessionContent(raw: unknown): SessionContent | null {
+  const row = asRecord(raw);
+  if (!row) return null;
+  const id = asString(row.id);
+  const sessionId = asString(row.session_id);
+  if (!id || !sessionId) return null;
+  const visibility = asEnum(row.visibility, CONTENT_VISIBILITIES) ?? "staff";
+  return {
+    id,
+    session_id: sessionId,
+    notes: asNullableString(row.notes),
+    video_url: asNullableString(row.video_url),
+    visibility,
+    created_at: asNullableString(row.created_at),
+    updated_at: asNullableString(row.updated_at),
+  };
+}
+
+export function parseSessionContentList(raw: unknown): SessionContent[] | null {
+  const row = asRecord(raw);
+  if (!row || !Array.isArray(row.rows)) return null;
+  return row.rows
+    .map(parseSessionContent)
+    .filter((item): item is SessionContent => item !== null);
+}
+
+export function validateSessionNotes(notes: string): string | null {
+  if (notes.trim().length > NOTES_MAX_LENGTH) {
+    return "Notes must be 8,000 characters or fewer.";
+  }
+  return null;
+}
+
+export function usesSharedOperatorKey(staff: {
+  id?: string | null;
+  auth_method?: string | null;
+}): boolean {
+  if (staff.auth_method === "legacy_shared_key") return true;
+  if (staff.auth_method === "staff_key" && staff.id) return false;
+  return !staff.id;
 }

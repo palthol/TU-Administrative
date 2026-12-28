@@ -147,6 +147,25 @@ async function verify(width) {
     }
     const method = route.request().method();
     const path = url.pathname;
+    if (method === "PATCH" && path.endsWith("/content")) {
+      await route.fulfill({
+        status: 200,
+        headers,
+        json: {
+          ok: true,
+          content: {
+            id: "note-synthetic",
+            session_id: classSession.id,
+            notes: "Bring a towel",
+            video_url: null,
+            visibility: "staff",
+            created_at: `${day}T12:00:00Z`,
+            updated_at: `${day}T12:00:00Z`,
+          },
+        },
+      });
+      return;
+    }
     if (method === "POST") {
       assert.ok(
         path.endsWith("/participants/placeholders") ||
@@ -160,9 +179,29 @@ async function verify(width) {
           path.endsWith("/cancel") ||
           path.endsWith("/check-in") ||
           path.endsWith("/no-show") ||
-          path.endsWith("/credits/adjust"),
+          path.endsWith("/credits/adjust") ||
+          path.endsWith("/content"),
         "Dashboard writes are limited to enrollment, billing, and scheduling-v2 routes",
       );
+      if (path.endsWith("/content")) {
+        await route.fulfill({
+          status: 200,
+          headers,
+          json: {
+            ok: true,
+            content: {
+              id: "note-synthetic",
+              session_id: classSession.id,
+              notes: "Bring a towel",
+              video_url: null,
+              visibility: "staff",
+              created_at: `${day}T12:00:00Z`,
+              updated_at: `${day}T12:00:00Z`,
+            },
+          },
+        });
+        return;
+      }
       if (path.endsWith("/scheduling-v2/generate-sessions")) {
         await route.fulfill({
           status: 200,
@@ -300,7 +339,12 @@ async function verify(width) {
           },
         ],
       };
-    else if (path.endsWith("/bookings"))
+    else if (path.endsWith("/session-content"))
+      data = { ok: true, rows: [] };
+    else if (path.endsWith("/content")) {
+      status = 404;
+      data = { ok: false, error: "content_not_found" };
+    } else if (path.endsWith("/bookings"))
       data = {
         ok: true,
         session_id: classSession.id,

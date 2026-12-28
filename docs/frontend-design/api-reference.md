@@ -335,6 +335,23 @@ Per-session booked / checked_in / no_shows / late_cancels. Max 92 days.
 ### `GET /api/admin/scheduling-v2/reports/participants?from&to`
 Per-participant `classes_attended` and `credits_used` for the same window.
 
+### `GET /api/admin/scheduling-v2/session-content`
+List content rows. Query: `session_id`, `visibility`, `limit`, `offset`.
+Staff see every visibility, including `members`.
+
+### `GET /api/admin/scheduling-v2/sessions/:sessionId/content`
+→ `{ ok:true, content: { id, session_id, notes, video_url, visibility, created_at, updated_at } }`.
+`404 content_not_found` means no row yet.
+
+### `POST /api/admin/scheduling-v2/sessions/:sessionId/content`
+Creates the one content row. Body `{ notes?, video_url?, visibility? }`.
+`visibility` defaults to `staff`. Notes max 8000 characters. `409 already_exists`.
+
+### `PATCH /api/admin/scheduling-v2/sessions/:sessionId/content`
+Partial update. Send `null` to clear `notes`. Shared `ADMIN_API_KEY` and cookie
+sessions do not set a personal staff UUID (AUTH-1). The dashboard shows that
+limitation instead of failing silently if the API requires an actor.
+
 ---
 
 ## Participants

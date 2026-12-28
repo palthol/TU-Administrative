@@ -450,8 +450,15 @@ p {
   width: 1.25rem;
 }
 .credit-adjust,
-.book-member {
+.book-member,
+.session-notes {
   padding-bottom: 6rem;
+}
+.notes-list {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.35rem;
 }
 .attendance-report .metric-grid {
   margin-bottom: 0.5rem;

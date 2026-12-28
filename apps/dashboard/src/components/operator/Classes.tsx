@@ -34,6 +34,7 @@ import {
   useRead,
   type Connection,
 } from "./shared";
+import { SessionNotes } from "./SessionNotes";
 import { SessionRoster } from "./SessionRoster";
 
 function sessionTime(value: string): string {
@@ -413,6 +414,11 @@ function SessionDetail({
             connection={connection}
             staff={staff}
             session={detailed}
+          />
+          <SessionNotes
+            connection={connection}
+            staff={staff}
+            sessionId={detailed.id}
           />
         </>
       )}
